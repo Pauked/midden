@@ -1,6 +1,6 @@
 [package]
 name = "midden"
-version = "0.0.1"
+version = "0.0.2"
 edition = "2024"
 description = "See what is filling a disk, as one picture"
 license = "MIT"
@@ -10,6 +10,7 @@ publish = false
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "accesskit"] }
+libc = "0.2.192"
 thiserror = "2.0.24"
 
 [profile.dev]

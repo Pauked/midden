@@ -1548,12 +1548,13 @@ dependencies = [
 
 [[package]]
 name = "midden"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "clap",
  "eframe",
  "egui_kittest",
+ "libc",
  "tempfile",
  "thiserror 2.0.24",
 ]

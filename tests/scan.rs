@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fs;
@@ -94,5 +95,25 @@ fn reports_folders_it_cannot_read_and_carries_on() -> TestResult {
 fn a_missing_root_is_an_error() -> TestResult {
     let disk = tempdir()?;
     assert!(scan(&disk.path().join("missing"), &Progress::default()).is_err());
+    Ok(())
+}
+
+#[test]
+fn finds_every_file_in_a_very_full_folder() -> TestResult {
+    let disk = tempdir()?;
+    // Long names, so the listing takes several reads.
+    for number in 0..3000 {
+        fs::write(disk.path().join(format!("{number:0>200}")), [1])?;
+    }
+    let scan = scan(disk.path(), &Progress::default())?;
+
+    let tree = &scan.tree;
+    let names: HashSet<_> = tree
+        .children(tree.root())
+        .iter()
+        .map(|&n| tree.name(n))
+        .collect();
+    assert_eq!(names.len(), 3000);
+    assert!(names.contains(OsStr::new(&format!("{:0>200}", 2999))));
     Ok(())
 }

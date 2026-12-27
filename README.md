@@ -6,8 +6,7 @@ rectangle, sized by the space it uses.
 A midden is an old rubbish heap, the kind archaeologists dig through to see
 what people kept.
 
-**Status:** early. It scans a folder and shows a map you can zoom. The scanner
-is still a simple one, and slow on a disk with millions of files. macOS only.
+**Status:** early. It scans a folder and shows a map you can zoom. macOS only.
 
 ## Quick start
 

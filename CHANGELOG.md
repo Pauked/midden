@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.2
+
+### Changed
+
+- Scanning is about five times faster, so a disk with over a million files is practical to look at
+
+### Fixed
+
+- Scanning the whole main disk no longer counts most of it twice
+
 ## 0.0.1
 
 ### Added

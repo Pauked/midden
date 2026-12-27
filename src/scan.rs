@@ -1,13 +1,24 @@
 //! Reads the sizes of everything in a folder. Never writes anything.
+//!
+//! Several threads list folders at once, because a scan spends nearly all its
+//! time waiting for the disk. One thread puts what they find into the tree, so
+//! the tree needs no locks.
 
 use std::collections::HashSet;
-use std::fs::{self, DirEntry, Metadata};
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Mutex, PoisonError};
+use std::thread;
 
+use crate::bulk::{Buffer, Folder, Kind, Listing};
 use crate::tree::{FolderId, Tree, TreeBuilder};
+
+/// More than this was no faster on an SSD.
+const THREADS: usize = 8;
+/// macOS shows the main disk's files at `/` and again here.
+const SECOND_VIEW: &str = "/System/Volumes/Data";
 
 /// What a scan has found so far, for showing while it runs.
 #[derive(Debug, Default)]
@@ -51,73 +62,153 @@ pub fn scan(root: &Path, progress: &Progress) -> Result<Scan, ScanError> {
         path: root.to_owned(),
         source,
     };
-    let volume = fs::metadata(root).map_err(error)?.dev();
-    fs::read_dir(root).map_err(error)?;
+    let volume = Folder::open(root)
+        .and_then(|folder| folder.volume())
+        .map_err(error)?;
 
-    let mut scanner = Scanner {
-        builder: TreeBuilder::new(root),
-        volume,
-        progress,
-        linked: HashSet::new(),
-        waiting: Vec::new(),
-        unreadable: Vec::new(),
-    };
-    let top = scanner.builder.root();
-    scanner.waiting.push((root.to_owned(), top));
-    while let Some((path, folder)) = scanner.waiting.pop() {
-        scanner.read_folder(&path, folder);
-    }
-    Ok(Scan {
-        tree: scanner.builder.finish(),
-        files: progress.files(),
-        unreadable: scanner.unreadable,
+    let (jobs, waiting) = mpsc::channel();
+    let (results, found) = mpsc::channel();
+    let waiting = Mutex::new(waiting);
+    thread::scope(|scope| {
+        for _ in 0..THREADS {
+            let (waiting, results) = (&waiting, results.clone());
+            thread::Builder::new().spawn_scoped(scope, move || work(waiting, &results, volume))?;
+        }
+        // Only the threads hold senders now, so `found` ends if they all stop.
+        drop(results);
+        let collector = Collector {
+            root,
+            builder: TreeBuilder::new(root),
+            progress,
+            jobs,
+            waiting: 0,
+            linked: HashSet::new(),
+            unreadable: Vec::new(),
+        };
+        collector.collect(&found)
     })
+    .map_err(error)
 }
 
-struct Scanner<'a> {
+struct Job {
+    path: PathBuf,
+    folder: FolderId,
+}
+
+struct Found {
+    job: Job,
+    /// `None` for a folder on another volume, which is left out.
+    listing: io::Result<Option<Listing>>,
+}
+
+/// Lists folders until there are no more to come.
+fn work(waiting: &Mutex<Receiver<Job>>, results: &Sender<Found>, volume: u64) {
+    let mut buffer = Buffer::default();
+    loop {
+        let job = waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .recv();
+        let Ok(job) = job else { return };
+        let listing = list(&job.path, volume, &mut buffer);
+        if results.send(Found { job, listing }).is_err() {
+            return;
+        }
+    }
+}
+
+fn list(path: &Path, volume: u64, buffer: &mut Buffer) -> io::Result<Option<Listing>> {
+    let folder = Folder::open(path)?;
+    Ok((folder.volume()? == volume).then(|| folder.list(buffer)))
+}
+
+/// Builds the tree from what the threads find, and tells them where to look next.
+struct Collector<'a> {
+    root: &'a Path,
     builder: TreeBuilder,
-    volume: u64,
     progress: &'a Progress,
+    jobs: Sender<Job>,
+    /// Folders handed out and not yet back.
+    waiting: usize,
     /// Files with more than one hard link that have been counted.
     linked: HashSet<u64>,
-    waiting: Vec<(PathBuf, FolderId)>,
     unreadable: Vec<PathBuf>,
 }
 
-impl Scanner<'_> {
-    fn read_folder(&mut self, path: &Path, folder: FolderId) {
-        let Ok(entries) = fs::read_dir(path) else {
-            self.unreadable.push(path.to_owned());
-            return;
-        };
-        for entry in entries {
-            let Ok(entry) = entry else {
-                self.unreadable.push(path.to_owned());
-                return;
-            };
-            // Describes a symbolic link itself, not what it points to.
-            match entry.metadata() {
-                Ok(metadata) => self.add(&entry, &metadata, folder),
-                Err(_) => self.unreadable.push(entry.path()),
+impl Collector<'_> {
+    fn collect(mut self, found: &Receiver<Found>) -> io::Result<Scan> {
+        let top = self.builder.root();
+        self.look_in(self.root.to_owned(), top)?;
+        while self.waiting > 0 {
+            let Found { job, listing } = found.recv().map_err(io::Error::other)?;
+            self.waiting -= 1;
+            match listing {
+                Ok(Some(listing)) => self.add(&job, listing)?,
+                Ok(None) => {}
+                Err(_) => self.unreadable.push(job.path),
             }
         }
+        Ok(Scan {
+            tree: self.builder.finish(),
+            files: self.progress.files(),
+            unreadable: self.unreadable,
+        })
     }
 
-    fn add(&mut self, entry: &DirEntry, metadata: &Metadata, parent: FolderId) {
-        if metadata.is_dir() {
-            if metadata.dev() == self.volume {
-                let folder = self.builder.add_folder(parent, entry.file_name());
-                self.waiting.push((entry.path(), folder));
+    fn look_in(&mut self, path: PathBuf, folder: FolderId) -> io::Result<()> {
+        self.waiting += 1;
+        self.jobs
+            .send(Job { path, folder })
+            .map_err(|_| io::Error::other("the scan stopped unexpectedly"))
+    }
+
+    fn add(&mut self, job: &Job, listing: Listing) -> io::Result<()> {
+        if listing.is_partial {
+            self.unreadable.push(job.path.clone());
+        }
+        let (mut files, mut bytes) = (0, 0);
+        for entry in listing.entries {
+            match entry.kind {
+                Kind::Folder => {
+                    let path = job.path.join(&entry.name);
+                    if !is_second_view(self.root, &path) {
+                        let folder = self.builder.add_folder(job.folder, entry.name);
+                        self.look_in(path, folder)?;
+                    }
+                }
+                Kind::File { size, links, id } => {
+                    if links > 1 && !self.linked.insert(id) {
+                        continue;
+                    }
+                    self.builder.add_file(job.folder, entry.name, size);
+                    files += 1;
+                    bytes += size;
+                }
+                Kind::Unreadable => self.unreadable.push(job.path.join(&entry.name)),
             }
-            return;
         }
-        if metadata.nlink() > 1 && !self.linked.insert(metadata.ino()) {
-            return;
-        }
-        // Always counted in 512-byte blocks, whatever the disk uses.
-        let size = metadata.blocks() * 512;
-        self.builder.add_file(parent, entry.file_name(), size);
-        self.progress.files.fetch_add(1, Ordering::Relaxed);
-        self.progress.bytes.fetch_add(size, Ordering::Relaxed);
+        self.progress.files.fetch_add(files, Ordering::Relaxed);
+        self.progress.bytes.fetch_add(bytes, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+/// Whether the scan already covers these files by another path.
+fn is_second_view(root: &Path, path: &Path) -> bool {
+    path == Path::new(SECOND_VIEW) && root != path
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::is_second_view;
+
+    #[test]
+    fn the_main_disk_is_not_counted_twice() {
+        let data = Path::new("/System/Volumes/Data");
+        assert!(is_second_view(Path::new("/"), data));
+        assert!(!is_second_view(data, data));
+        assert!(!is_second_view(Path::new("/"), Path::new("/Users")));
     }
 }

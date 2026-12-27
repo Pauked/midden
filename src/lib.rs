@@ -1,6 +1,7 @@
 //! See what is filling a disk, as one picture.
 
 pub mod app;
+mod bulk;
 pub mod layout;
 mod map;
 pub mod scan;
