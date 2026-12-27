@@ -13,6 +13,7 @@ use crate::keys::Command;
 use crate::scan::{self, ScanError};
 use crate::settings::Settings;
 use crate::tree::{SharedTree, Tree};
+use crate::volumes;
 use crate::window::{self, News, Window, Wish};
 
 /// A running scan, which ends with what it could not read.
@@ -20,13 +21,15 @@ pub type Worker = JoinHandle<Result<Vec<PathBuf>, ScanError>>;
 
 pub struct Session {
     root: PathBuf,
+    name: String,
     cache: Cache,
     tree: Arc<SharedTree>,
     window: Window,
     work: Option<Work>,
     saving: Option<JoinHandle<std::io::Result<()>>>,
-    /// When the scan on show was made, if it was a saved one.
-    saved_at: Option<SystemTime>,
+    /// When the scan on show was made, once it is finished.
+    scanned_at: Option<SystemTime>,
+    is_saved_one: bool,
     problem: Option<String>,
 }
 
@@ -106,15 +109,23 @@ impl Session {
     fn with(root: PathBuf, tree: Arc<SharedTree>) -> Self {
         let window = Window::new(&tree.lock(), false);
         Self {
+            name: volumes::name(&root),
             root,
             cache: Cache::default(),
             tree,
             window,
             work: None,
             saving: None,
-            saved_at: None,
+            scanned_at: None,
+            is_saved_one: false,
             problem: None,
         }
+    }
+
+    /// The drive or folder that was scanned.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     /// The folder on show.
@@ -151,11 +162,23 @@ impl Session {
 
     /// Does what a shortcut asks. `false` if there is nowhere to go back to.
     pub fn obey(&mut self, ui: &Ui, command: Command, settings: &mut Settings) -> bool {
+        self.problem = None;
         if command == Command::Refresh {
             self.refresh();
             return true;
         }
         self.window.obey(ui, &self.tree.lock(), command, settings)
+    }
+
+    /// What is selected, or else the folder on show.
+    #[must_use]
+    pub fn target(&self) -> PathBuf {
+        self.tree.lock().path(self.window.target())
+    }
+
+    /// Says what went wrong, until something else is done.
+    pub fn show_problem(&mut self, problem: String) {
+        self.problem = Some(problem);
     }
 
     /// Scans again, leaving the map as it is until that is done.
@@ -181,7 +204,8 @@ impl Session {
     }
 
     fn news(&self) -> News {
-        let banner = self.saved_at.map(|time| {
+        let saved_at = self.scanned_at.filter(|_| self.is_saved_one);
+        let banner = saved_at.map(|time| {
             let next = match self.work {
                 None => "Click to refresh.",
                 Some(_) => "Refreshing now.",
@@ -193,7 +217,12 @@ impl Session {
             Work::Load(_) => "Opening the saved scan".to_owned(),
             Work::Refresh(tree, _) => window::found("Refreshing", &tree.lock()),
         });
+        let scanned = self
+            .scanned_at
+            .map(|time| format!("scanned {}", date(time)));
         News {
+            name: self.name.clone(),
+            scanned: scanned.unwrap_or_default(),
             banner,
             progress,
             problem: self.problem.clone(),
@@ -213,19 +242,22 @@ impl Session {
             Some(Work::Scan(worker)) => {
                 let unreadable = result(worker)?;
                 self.window.finish(unreadable);
+                self.scanned_at = Some(SystemTime::now());
                 self.save(unreadable);
             }
             Some(Work::Load(loader)) => match loader.join().ok().flatten() {
                 Some(saved) => {
                     self.replace_tree(Arc::new(SharedTree::new(saved.tree)), saved.unreadable);
-                    self.saved_at = Some(saved.time);
+                    self.scanned_at = Some(saved.time);
+                    self.is_saved_one = true;
                 }
                 None => *self = Self::scan(self.root.clone(), self.cache.clone()),
             },
             Some(Work::Refresh(tree, worker)) => match result(worker) {
                 Ok(unreadable) => {
                     self.replace_tree(tree, unreadable);
-                    self.saved_at = None;
+                    self.scanned_at = Some(SystemTime::now());
+                    self.is_saved_one = false;
                     self.save(unreadable);
                 }
                 Err(problem) => self.problem = Some(problem),

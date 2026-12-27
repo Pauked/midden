@@ -2,10 +2,11 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use eframe::egui::{Id, Modal, Ui, ViewportCommand};
+use eframe::egui::{Id, Modal, Popup, Ui, ViewportCommand};
 
 use crate::about;
 use crate::cache::Cache;
@@ -30,6 +31,8 @@ pub struct Mac {
     pub drives: fn() -> Vec<Drive>,
     /// Asks for a folder with the usual window.
     pub choose_folder: fn() -> Option<PathBuf>,
+    /// Shows a file or folder in the Finder.
+    pub reveal: fn(&Path) -> io::Result<()>,
 }
 
 pub struct App {
@@ -46,6 +49,7 @@ pub struct App {
     /// When each drive and favourite was last scanned.
     scanned: HashMap<PathBuf, String>,
     problem: Option<String>,
+    title: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -59,6 +63,7 @@ enum Screen {
 enum Action {
     Open(PathBuf),
     ChooseFolder,
+    Reveal(PathBuf),
     Show(Screen),
     About,
 }
@@ -86,6 +91,7 @@ impl App {
             drives_time: None,
             scanned: HashMap::new(),
             problem,
+            title: String::new(),
         }
     }
 
@@ -119,6 +125,37 @@ impl App {
         } else {
             self.problem = Some(problem);
             self.screen = Screen::Start;
+        }
+    }
+
+    fn reveal(&mut self, path: &Path) {
+        // A saved scan can be out of date.
+        let shown = match fs::symlink_metadata(path) {
+            Ok(_) => (self.mac.reveal)(path)
+                .map_err(|error| format!("can't show {}: {error}", path.display())),
+            Err(_) => Err(format!("{} isn't there any more", path.display())),
+        };
+        if let (Err(problem), Some(session)) = (shown, &mut self.session) {
+            session.show_problem(problem);
+        }
+    }
+
+    /// What the title bar says.
+    #[must_use]
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    fn update_title(&mut self, ui: &Ui) {
+        let session = self.session.as_ref();
+        let title = match session.filter(|_| self.screen != Screen::Start) {
+            Some(session) => format!("{} – midden", session.name()),
+            None => "midden".to_owned(),
+        };
+        if title != self.title {
+            ui.ctx()
+                .send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            self.title = title;
         }
     }
 
@@ -171,6 +208,7 @@ impl App {
                 self.go_to.reset();
                 self.screen = screen;
             }
+            Some(Action::Reveal(path)) => self.reveal(&path),
             Some(Action::About) => self.shows_about = true,
             None => {}
         }
@@ -178,12 +216,14 @@ impl App {
             self.shows_about = false;
             self.go_to.take_focus();
         }
+        self.update_title(ui);
         self.save_settings(ui);
     }
 
     /// What the keyboard or trackpad asks for.
     fn command(&mut self, ui: &Ui) -> Option<Action> {
-        if self.shows_about || self.screen == Screen::GoToFolder {
+        let is_covered = self.shows_about || Popup::is_any_open(ui.ctx());
+        if is_covered || self.screen == Screen::GoToFolder {
             change_window(ui, keys::pressed(ui, Listen::ForWindow)?);
             return None;
         }
@@ -211,6 +251,10 @@ impl App {
                 favourite.cloned().map(Action::Open)
             }
             Command::Forward if !is_map => self.session.as_ref().map(|_| Action::Show(Screen::Map)),
+            Command::Reveal if is_map => {
+                let session = self.session.as_ref()?;
+                Some(Action::Reveal(session.target()))
+            }
             _ if is_map => {
                 let session = self.session.as_mut()?;
                 let has_moved = session.obey(ui, command, &mut self.settings);
@@ -254,6 +298,7 @@ impl App {
             Wish::OpenAnother => Some(Action::Show(Screen::Start)),
             Wish::GoToFolder => Some(Action::Show(Screen::GoToFolder)),
             Wish::About => Some(Action::About),
+            Wish::Reveal(path) => Some(Action::Reveal(path)),
             Wish::Refresh => None,
         }
     }

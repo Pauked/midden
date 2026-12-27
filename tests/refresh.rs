@@ -42,6 +42,7 @@ fn open(disk: &Disk) -> Harness<'static, App> {
         scans: Cache::new(disk.scans.clone()),
         drives: Vec::new,
         choose_folder: || None,
+        reveal: |_| Ok(()),
     });
     app.open(&disk.root);
     let mut harness = Harness::builder()
@@ -85,6 +86,7 @@ fn a_folder_seen_before_opens_as_it_was_until_refreshed() -> TestResult {
     let disk = disk()?;
     let harness = open(&disk);
     assert!(!has_banner(&harness));
+    assert!(harness.query_by_label_contains("scanned ").is_some());
     assert!(has_row(&harness, "films"));
     drop(harness);
 

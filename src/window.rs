@@ -1,12 +1,16 @@
 //! The window onto a scan: a row of buttons, the map, a list of the folder on
 //! show, and a line about what is under the pointer.
 
+use std::path::PathBuf;
+
 use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Ui};
 
+use crate::item_menu;
 use crate::keys::Command;
 use crate::layout::{self, Block, Rect, Style};
 use crate::list::{self, List, Pointer};
 use crate::map::{self, Screen};
+use crate::path_bar;
 use crate::settings::Settings;
 use crate::size;
 use crate::tree::{NodeId, Tree};
@@ -24,11 +28,15 @@ pub enum Wish {
     GoToFolder,
     About,
     Refresh,
+    Reveal(PathBuf),
 }
 
 /// What to say besides what is on the map.
 #[derive(Default)]
 pub struct News {
+    /// The drive or folder that was scanned, and when.
+    pub name: String,
+    pub scanned: String,
     /// Shown across the window. Clicking it refreshes.
     pub banner: Option<String>,
     /// What is going on, at the bottom.
@@ -113,6 +121,11 @@ impl Window {
         true
     }
 
+    /// What is selected, or else the folder on show.
+    pub fn target(&self) -> NodeId {
+        self.view.selected().unwrap_or(self.view.folder())
+    }
+
     fn step(&mut self, ui: &Ui, tree: &Tree, steps: isize) {
         let next = self
             .list
@@ -130,6 +143,13 @@ impl Window {
         let mut wish = egui::Panel::top("buttons")
             .show(ui, |ui| self.buttons(ui, tree, settings))
             .inner;
+        let folder = self.view.folder();
+        let path = egui::Panel::top("path").show(ui, |ui| {
+            path_bar::draw(ui, tree, folder, &news.name, &news.scanned)
+        });
+        if let Some(folder) = path.inner {
+            self.view.show(tree, folder);
+        }
         if let Some(text) = &news.banner
             && banner(ui, text)
         {
@@ -137,7 +157,7 @@ impl Window {
         }
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui, tree, news));
         let in_list = self.list(ui, tree, settings);
-        egui::CentralPanel::default()
+        let on_map = egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.map(ui, tree, in_list.on));
         if in_list.clicked {
@@ -146,7 +166,7 @@ impl Window {
         if in_list.double_clicked {
             self.view.zoom_in(tree);
         }
-        wish
+        wish.or(in_list.wish).or(on_map.inner)
     }
 
     fn buttons(&mut self, ui: &mut Ui, tree: &Tree, settings: &mut Settings) -> Option<Wish> {
@@ -178,7 +198,6 @@ impl Window {
             if ui.button("About").clicked() {
                 wish = Some(Wish::About);
             }
-            ui.label(describe(tree, self.view.folder()));
         });
         wish
     }
@@ -220,7 +239,7 @@ impl Window {
     }
 
     /// `pointed` is the item under the pointer in the list.
-    fn map(&mut self, ui: &mut Ui, tree: &Tree, pointed: Option<NodeId>) {
+    fn map(&mut self, ui: &mut Ui, tree: &Tree, pointed: Option<NodeId>) -> Option<Wish> {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
         let screen = Screen {
             origin: rect.min,
@@ -251,13 +270,14 @@ impl Window {
             layout::block_at(blocks, x, y)?.content.node()
         });
         self.hovered = under_pointer.or(pointed);
-        if response.clicked() {
+        if response.clicked() || response.secondary_clicked() {
             self.view.select(under_pointer);
             self.list.reveal_selected();
         }
         if response.double_clicked() {
             self.view.zoom_in(tree);
         }
+        item_menu::show(&response, || tree.path(self.target()))
     }
 
     fn lay_out(&mut self, tree: &Tree, area: Rect, style: Style, time: f64) {

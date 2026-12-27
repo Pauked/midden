@@ -12,6 +12,7 @@ pub enum Command {
     Back,
     Forward,
     Refresh,
+    Reveal,
     GoToFolder,
     ChooseFolder,
     ShowDrives,
@@ -106,6 +107,11 @@ const BINDINGS: &[Binding] = &[
         command: Command::Refresh,
         keys: &[key(COMMAND, Key::R)],
         does: "Scan again",
+    },
+    Binding {
+        command: Command::Reveal,
+        keys: &[key(SHIFT_COMMAND, Key::R)],
+        does: "Show it in the Finder",
     },
     Binding {
         command: Command::GoToFolder,

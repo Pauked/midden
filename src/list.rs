@@ -6,11 +6,12 @@ use eframe::egui::{
     WidgetInfo, WidgetText, accesskit::Role, pos2, vec2,
 };
 
+use crate::item_menu;
 use crate::map;
 use crate::size;
 use crate::tree::{NodeId, Tree};
 use crate::view::View;
-use crate::window::REDRAW_EVERY;
+use crate::window::{REDRAW_EVERY, Wish};
 
 const ROW_HEIGHT: f32 = 20.0;
 /// Room for the triangle that marks a folder.
@@ -37,6 +38,8 @@ pub struct Pointer {
     pub on: Option<NodeId>,
     pub clicked: bool,
     pub double_clicked: bool,
+    /// What was picked from an item's menu.
+    pub wish: Option<Wish>,
 }
 
 impl List {
@@ -159,8 +162,12 @@ fn draw_row(ui: &Ui, tree: &Tree, item: NodeId, look: &Look, pointer: &mut Point
     });
     if response.hovered() {
         pointer.on = Some(item);
-        pointer.clicked = response.clicked();
+        pointer.clicked = response.clicked() || response.secondary_clicked();
         pointer.double_clicked = response.double_clicked();
+    }
+
+    if let Some(wish) = item_menu::show(&response, || tree.path(item)) {
+        pointer.wish = Some(wish);
     }
 
     let visuals = ui.visuals();

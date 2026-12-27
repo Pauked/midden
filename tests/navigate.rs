@@ -27,6 +27,7 @@ fn mac(store: Store) -> Mac {
         scans: Cache::default(),
         drives: Vec::new,
         choose_folder: || None,
+        reveal: |_| Ok(()),
     }
 }
 

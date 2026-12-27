@@ -79,7 +79,10 @@ fn is_listed(path: &Path, flags: u32) -> bool {
     path == Path::new("/") || !(is_set(libc::MNT_DONTBROWSE) || is_set(libc::MNT_RDONLY))
 }
 
-fn name(path: &Path) -> String {
+/// What to call a drive or folder: the last part of its path, or the main
+/// disk's own name.
+#[must_use]
+pub fn name(path: &Path) -> String {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned());

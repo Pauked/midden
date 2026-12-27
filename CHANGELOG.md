@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.6
+
+### Added
+
+- The drive or folder you scanned is named in large type above the map and in the title bar, wherever you are in it
+- The path has a line of its own. Click any folder in it to go there
+- When the scan was made is always shown, not only for a saved one
+- Reveal in Finder (`Shift-Command-R`) and Copy Path, from a two-finger click on a block or a row
+
 ## 0.0.5
 
 ### Added

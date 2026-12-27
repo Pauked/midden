@@ -1,5 +1,7 @@
 use std::env;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
@@ -27,6 +29,7 @@ fn main() -> Result<()> {
         scans: Cache::new(home.join("Library/Caches/midden")),
         home,
         drives: volumes::drives,
+        reveal,
         choose_folder: || rfd::FileDialog::new().pick_folder(),
     });
     if let Some(folder) = &args.folder {
@@ -42,4 +45,13 @@ fn main() -> Result<()> {
     };
     eframe::run_native("midden", options, Box::new(|_| Ok(Box::new(app))))
         .map_err(|error| anyhow!("{error}"))
+}
+
+fn reveal(path: &Path) -> io::Result<()> {
+    let status = Command::new("/usr/bin/open").arg("-R").arg(path).status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other("the Finder refused"))
+    }
 }

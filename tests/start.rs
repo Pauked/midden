@@ -38,6 +38,7 @@ fn mac(home: &Path, store: Store) -> Mac {
         scans: Cache::default(),
         drives: || vec![photos()],
         choose_folder: || None,
+        reveal: |_| Ok(()),
     }
 }
 

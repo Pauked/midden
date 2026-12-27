@@ -44,6 +44,7 @@ fn mac(home: &Path) -> Mac {
             }]
         },
         choose_folder: || None,
+        reveal: |_| Ok(()),
     }
 }
 
@@ -82,8 +83,8 @@ fn click(harness: &mut Harness<'_, App>, pos: Pos2) {
     }
 }
 
-/// On the title strip of "films", just under the buttons.
-const FILMS_TITLE: Pos2 = pos2(300.0, 34.0);
+/// On the title strip of "films", just under the path.
+const FILMS_TITLE: Pos2 = pos2(300.0, 66.0);
 
 #[test]
 fn double_clicking_a_folder_zooms_in_and_escape_zooms_out() {
