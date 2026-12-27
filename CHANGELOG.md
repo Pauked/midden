@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.0.5
+
+### Added
+
+- A folder you have scanned before opens straight away as it was last time, with a banner to say when that was. Click it, or press `Command-R`, to scan again: the old map stays until the new one is ready, and you keep your place
+- The start screen shows when each drive and favourite was last scanned
+- Keyboard shortcuts for getting about, the same as the Finder's where it has them: arrows to move and open, `Command-[` and `Command-]` for back and forward, `Command-1` to `Command-9` for favourites. `Command-/` lists them all
+- `Control-Command-F` for full screen, `Command-M` to minimise and `Command-W` to close
+- Swipe with two fingers on the trackpad to go back and forward
+- An About window with the version, the build date and the shortcuts
+
+### Changed
+
+- Going up or back selects the folder you came from
+
+### Fixed
+
+- Names in Japanese, emoji and other characters the built-in font lacks no longer show as boxes
+
 ## 0.0.4
 
 ### Added

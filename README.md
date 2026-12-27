@@ -20,17 +20,29 @@ Nothing is scanned until you pick it, and it is only ever read.
 
 | Do | To |
 |---|---|
-| Click a drive or favourite | Scan it |
-| `Shift-Command-G`, or `Go to Folder` | Type a path or part of a name. `Tab` finishes it, the arrows pick, `Return` goes |
-| `Command-O`, or drop a folder on the window | Scan that folder |
-| `Open` | Go back to the drives and favourites |
-| `Favourite` | Keep the folder on show in the favourites, or remove it |
+| Click a drive or favourite, or drop a folder on the window | Scan it |
 | Point at a block or a row in the list | See its path and size at the bottom |
 | Click | Select it |
-| Double-click a folder, or `Zoom In` | Show that folder on its own |
-| `Esc`, `Backspace` or `Zoom Out` | Go up a folder |
-| `Zoom Full` | Go back to the start |
-| `List` | Hide or show the list |
+| Double-click a folder | Show that folder on its own |
+| Swipe right or left with two fingers | Go back or forward |
+
+| Press | To |
+|---|---|
+| `Up`, `Down` | Move through the list |
+| `Right`, `Return` or `Command-Down` | Open the selected folder |
+| `Left`, `Escape`, `Delete` or `Command-Up` | Go up a folder |
+| `Shift-Command-Up` | Go to the top of the scan |
+| `Command-[`, `Command-]` | Go back or forward |
+| `Command-R` | Scan again |
+| `Shift-Command-G` | Go to a folder: type a path or part of a name. `Tab` finishes it, the arrows pick, `Return` goes |
+| `Command-O` | Choose a folder |
+| `Shift-Command-C` | Show the drives and favourites |
+| `Command-1` to `Command-9` | Open a favourite |
+| `Command-D` | Add or remove a favourite |
+| `Command-L` | Show or hide the list |
+| `Control-Command-F` | Fill the screen, or stop |
+| `Command-M`, `Command-W` | Minimise or close the window |
+| `Command-/` | Show the version, build date and these shortcuts |
 
 Sizes are the space used on disk. A file with several hard links is counted
 once, links are not followed, and other disks mounted inside the folder are
@@ -39,6 +51,10 @@ left out. Copies that share space on APFS are each counted in full.
 Discs and read-only disk images are not in the list of drives, as there is
 nothing to clear on them. Settings are kept in
 `~/Library/Application Support/midden/settings.toml`.
+
+The latest scan of each of the last ten folders is kept in
+`~/Library/Caches/midden`, to show again without waiting. These files hold the
+names of your files, so only you can read them. They can be deleted at any time.
 
 ## Docs
 

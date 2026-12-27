@@ -1,20 +1,23 @@
 //! Moves between the start screen and the map, and remembers the settings.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use eframe::egui::{Id, Key, KeyboardShortcut, Modal, Modifiers, Ui};
+use eframe::egui::{Id, Modal, Ui, ViewportCommand};
 
+use crate::about;
+use crate::cache::Cache;
 use crate::goto::{GoTo, Known};
-use crate::session::{Session, Wish};
+use crate::keys::{self, Command, Listen};
+use crate::session::{self, Session};
 use crate::settings::{Settings, Store};
 use crate::start::{self, Choice, Start};
+use crate::swipe::Swipe;
 use crate::volumes::Drive;
+use crate::window::Wish;
 
-const GO_TO_FOLDER: KeyboardShortcut =
-    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::G);
-const CHOOSE_FOLDER: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 /// Seconds between looking for drives that were plugged in or removed.
 const LOOK_FOR_DRIVES_EVERY: f64 = 2.0;
 
@@ -22,6 +25,8 @@ const LOOK_FOR_DRIVES_EVERY: f64 = 2.0;
 pub struct Mac {
     pub home: PathBuf,
     pub store: Store,
+    /// Where the latest scans are kept.
+    pub scans: Cache,
     pub drives: fn() -> Vec<Drive>,
     /// Asks for a folder with the usual window.
     pub choose_folder: fn() -> Option<PathBuf>,
@@ -33,9 +38,13 @@ pub struct App {
     saved: Settings,
     session: Option<Session>,
     screen: Screen,
+    shows_about: bool,
+    swipe: Swipe,
     go_to: GoTo,
     drives: Vec<Drive>,
     drives_time: Option<f64>,
+    /// When each drive and favourite was last scanned.
+    scanned: HashMap<PathBuf, String>,
     problem: Option<String>,
 }
 
@@ -51,6 +60,7 @@ enum Action {
     Open(PathBuf),
     ChooseFolder,
     Show(Screen),
+    About,
 }
 
 impl App {
@@ -69,9 +79,12 @@ impl App {
             settings,
             session: None,
             screen: Screen::Start,
+            shows_about: false,
+            swipe: Swipe::default(),
             go_to,
             drives: Vec::new(),
             drives_time: None,
+            scanned: HashMap::new(),
             problem,
         }
     }
@@ -96,7 +109,7 @@ impl App {
             self.screen = Screen::Map;
             self.problem = None;
         } else {
-            self.show(Session::scanning(folder));
+            self.show(Session::open(folder, self.mac.scans.clone()));
         }
     }
 
@@ -121,19 +134,26 @@ impl App {
         self.session.as_ref().is_some_and(Session::is_scanning)
     }
 
+    /// Whether anything is going on in the background.
+    #[must_use]
+    pub fn is_busy(&self) -> bool {
+        let is_saving = self.session.as_ref().is_some_and(Session::is_saving);
+        self.is_scanning() || is_saving
+    }
+
     #[must_use]
     pub fn settings(&self) -> &Settings {
         &self.settings
     }
 
     pub fn draw(&mut self, ui: &mut Ui) {
-        if let Some(Err(problem)) = self.session.as_mut().map(Session::finish_scan) {
+        if let Some(Err(problem)) = self.session.as_mut().map(Session::finish_work) {
             self.session = None;
             self.screen = Screen::Start;
             self.problem = Some(problem);
         }
         self.look_for_drives(ui);
-        let action = self.shortcut(ui);
+        let action = self.command(ui);
         let action = action.or_else(|| dropped_folder(ui).map(Action::Open));
         let picked = match self.screen {
             Screen::Start => self.draw_start(ui),
@@ -151,23 +171,53 @@ impl App {
                 self.go_to.reset();
                 self.screen = screen;
             }
+            Some(Action::About) => self.shows_about = true,
             None => {}
+        }
+        if self.shows_about && about::draw(ui) {
+            self.shows_about = false;
+            self.go_to.take_focus();
         }
         self.save_settings(ui);
     }
 
-    fn shortcut(&self, ui: &Ui) -> Option<Action> {
-        ui.input_mut(|input| {
-            if input.consume_shortcut(&GO_TO_FOLDER) {
-                return Some(Action::Show(match self.screen {
-                    Screen::Start => Screen::Start,
-                    Screen::Map | Screen::GoToFolder => Screen::GoToFolder,
-                }));
+    /// What the keyboard or trackpad asks for.
+    fn command(&mut self, ui: &Ui) -> Option<Action> {
+        if self.shows_about || self.screen == Screen::GoToFolder {
+            change_window(ui, keys::pressed(ui, Listen::ForWindow)?);
+            return None;
+        }
+        // On the start screen they are for typing with. Elsewhere, a button
+        // reached with Tab has them.
+        let is_map = self.screen == Screen::Map;
+        let listen = if is_map && ui.memory(|memory| memory.focused().is_none()) {
+            Listen::All
+        } else {
+            Listen::WithCommand
+        };
+        let command = keys::pressed(ui, listen).or_else(|| self.swipe.finished(ui))?;
+        match command {
+            Command::FullScreen | Command::Minimise | Command::CloseWindow => {
+                change_window(ui, command);
+                None
             }
-            input
-                .consume_shortcut(&CHOOSE_FOLDER)
-                .then_some(Action::ChooseFolder)
-        })
+            Command::GoToFolder if is_map => Some(Action::Show(Screen::GoToFolder)),
+            Command::GoToFolder => Some(Action::Show(Screen::Start)),
+            Command::ChooseFolder => Some(Action::ChooseFolder),
+            Command::ShowDrives => Some(Action::Show(Screen::Start)),
+            Command::About => Some(Action::About),
+            Command::OpenFavourite(index) => {
+                let favourite = self.settings.favourites.get(index);
+                favourite.cloned().map(Action::Open)
+            }
+            Command::Forward if !is_map => self.session.as_ref().map(|_| Action::Show(Screen::Map)),
+            _ if is_map => {
+                let session = self.session.as_mut()?;
+                let has_moved = session.obey(ui, command, &mut self.settings);
+                (!has_moved).then_some(Action::Show(Screen::Start))
+            }
+            _ => None,
+        }
     }
 
     fn draw_start(&mut self, ui: &mut Ui) -> Option<Action> {
@@ -181,12 +231,14 @@ impl App {
                 scan: self.session.as_ref().map(Session::tree),
             },
             problem: self.problem.as_deref(),
+            scanned: &self.scanned,
         };
         let choice = start.draw(ui, &mut self.go_to, &mut self.settings);
         choice.map(|choice| match choice {
             Choice::Open(path) => Action::Open(path),
             Choice::ChooseFolder => Action::ChooseFolder,
             Choice::Back => Action::Show(Screen::Map),
+            Choice::About => Action::About,
         })
     }
 
@@ -194,17 +246,16 @@ impl App {
         let Some(session) = &mut self.session else {
             return Some(Action::Show(Screen::Start));
         };
-        let is_covered = self.screen == Screen::GoToFolder;
-        let wish = session.draw(ui, &mut self.settings, !is_covered);
-        if is_covered {
+        let wish = session.draw(ui, &mut self.settings);
+        if self.screen == Screen::GoToFolder {
             return self.draw_go_to(ui);
         }
-        wish.map(|wish| {
-            Action::Show(match wish {
-                Wish::OpenAnother => Screen::Start,
-                Wish::GoToFolder => Screen::GoToFolder,
-            })
-        })
+        match wish? {
+            Wish::OpenAnother => Some(Action::Show(Screen::Start)),
+            Wish::GoToFolder => Some(Action::Show(Screen::GoToFolder)),
+            Wish::About => Some(Action::About),
+            Wish::Refresh => None,
+        }
     }
 
     fn draw_go_to(&mut self, ui: &Ui) -> Option<Action> {
@@ -231,6 +282,14 @@ impl App {
         if is_due {
             self.drives = (self.mac.drives)();
             self.drives_time = Some(time);
+            let places = start::places(&self.drives, &self.settings.favourites);
+            self.scanned = places
+                .into_iter()
+                .filter_map(|place| {
+                    let time = self.mac.scans.saved_at(&place)?;
+                    Some((place, format!("scanned {}", session::date(time))))
+                })
+                .collect();
         }
     }
 
@@ -244,6 +303,19 @@ impl App {
             self.problem = Some(error.to_string());
         }
     }
+}
+
+fn change_window(ui: &Ui, command: Command) {
+    let change = match command {
+        Command::FullScreen => {
+            let is_full = ui.input(|input| input.viewport().fullscreen.unwrap_or(false));
+            ViewportCommand::Fullscreen(!is_full)
+        }
+        Command::Minimise => ViewportCommand::Minimized(true),
+        Command::CloseWindow => ViewportCommand::Close,
+        _ => return,
+    };
+    ui.ctx().send_viewport_cmd(change);
 }
 
 fn dropped_folder(ui: &Ui) -> Option<PathBuf> {

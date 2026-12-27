@@ -1,0 +1,223 @@
+//! Every keyboard shortcut, in one table that the About window also shows.
+
+use eframe::egui::{Key, KeyboardShortcut, Modifiers, Ui};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    SelectNext,
+    SelectPrevious,
+    OpenSelected,
+    Up,
+    Top,
+    Back,
+    Forward,
+    Refresh,
+    GoToFolder,
+    ChooseFolder,
+    ShowDrives,
+    ToggleList,
+    ToggleFavourite,
+    /// Counting from 0.
+    OpenFavourite(usize),
+    About,
+    FullScreen,
+    Minimise,
+    CloseWindow,
+}
+
+impl Command {
+    fn is_for_window(self) -> bool {
+        matches!(self, Self::FullScreen | Self::Minimise | Self::CloseWindow)
+    }
+}
+
+/// Which shortcuts to listen for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listen {
+    All,
+    /// Plain keys belong to something else, such as a text box.
+    WithCommand,
+    /// Something is in front of everything else.
+    ForWindow,
+}
+
+struct Binding {
+    command: Command,
+    keys: &'static [KeyboardShortcut],
+    does: &'static str,
+}
+
+const NONE: Modifiers = Modifiers::NONE;
+const COMMAND: Modifiers = Modifiers::COMMAND;
+const SHIFT_COMMAND: Modifiers = COMMAND.plus(Modifiers::SHIFT);
+const CONTROL_COMMAND: Modifiers = COMMAND.plus(Modifiers::MAC_CMD).plus(Modifiers::CTRL);
+
+const fn key(modifiers: Modifiers, key: Key) -> KeyboardShortcut {
+    KeyboardShortcut::new(modifiers, key)
+}
+
+/// The same keys as the Finder where it has them.
+const BINDINGS: &[Binding] = &[
+    Binding {
+        command: Command::SelectNext,
+        keys: &[key(NONE, Key::ArrowDown)],
+        does: "Select the next item in the list",
+    },
+    Binding {
+        command: Command::SelectPrevious,
+        keys: &[key(NONE, Key::ArrowUp)],
+        does: "Select the previous item",
+    },
+    Binding {
+        command: Command::OpenSelected,
+        keys: &[
+            key(NONE, Key::ArrowRight),
+            key(NONE, Key::Enter),
+            key(COMMAND, Key::ArrowDown),
+        ],
+        does: "Open the selected folder",
+    },
+    Binding {
+        command: Command::Up,
+        keys: &[
+            key(NONE, Key::ArrowLeft),
+            key(NONE, Key::Escape),
+            key(NONE, Key::Backspace),
+            key(COMMAND, Key::ArrowUp),
+        ],
+        does: "Go up a folder",
+    },
+    Binding {
+        command: Command::Top,
+        keys: &[key(SHIFT_COMMAND, Key::ArrowUp)],
+        does: "Go to the top of the scan",
+    },
+    Binding {
+        command: Command::Back,
+        keys: &[key(COMMAND, Key::OpenBracket)],
+        does: "Go back, or swipe right with two fingers",
+    },
+    Binding {
+        command: Command::Forward,
+        keys: &[key(COMMAND, Key::CloseBracket)],
+        does: "Go forward, or swipe left with two fingers",
+    },
+    Binding {
+        command: Command::Refresh,
+        keys: &[key(COMMAND, Key::R)],
+        does: "Scan again",
+    },
+    Binding {
+        command: Command::GoToFolder,
+        keys: &[key(SHIFT_COMMAND, Key::G)],
+        does: "Go to a folder by name",
+    },
+    Binding {
+        command: Command::ChooseFolder,
+        keys: &[key(COMMAND, Key::O)],
+        does: "Choose a folder",
+    },
+    Binding {
+        command: Command::ShowDrives,
+        keys: &[key(SHIFT_COMMAND, Key::C)],
+        does: "Show the drives and favourites",
+    },
+    Binding {
+        command: Command::ToggleFavourite,
+        keys: &[key(COMMAND, Key::D)],
+        does: "Add or remove a favourite",
+    },
+    Binding {
+        command: Command::ToggleList,
+        keys: &[key(COMMAND, Key::L)],
+        does: "Show or hide the list",
+    },
+    Binding {
+        command: Command::About,
+        keys: &[key(COMMAND, Key::Slash)],
+        does: "Show this window",
+    },
+    Binding {
+        command: Command::FullScreen,
+        keys: &[key(CONTROL_COMMAND, Key::F)],
+        does: "Fill the screen, or stop",
+    },
+    Binding {
+        command: Command::Minimise,
+        keys: &[key(COMMAND, Key::M)],
+        does: "Minimise the window",
+    },
+    Binding {
+        command: Command::CloseWindow,
+        keys: &[key(COMMAND, Key::W)],
+        does: "Close the window",
+    },
+];
+
+const FAVOURITES: [Key; 9] = [
+    Key::Num1,
+    Key::Num2,
+    Key::Num3,
+    Key::Num4,
+    Key::Num5,
+    Key::Num6,
+    Key::Num7,
+    Key::Num8,
+    Key::Num9,
+];
+
+/// The command whose keys were just pressed.
+pub fn pressed(ui: &Ui, listen: Listen) -> Option<Command> {
+    let bound = BINDINGS
+        .iter()
+        .flat_map(|binding| binding.keys.iter().map(|&keys| (keys, binding.command)));
+    let favourites = FAVOURITES.iter().enumerate();
+    let favourites =
+        favourites.map(|(index, &number)| (key(COMMAND, number), Command::OpenFavourite(index)));
+    let mut all: Vec<(KeyboardShortcut, Command)> = bound
+        .chain(favourites)
+        .filter(|(keys, command)| match listen {
+            Listen::All => true,
+            Listen::WithCommand => keys.modifiers.command,
+            Listen::ForWindow => command.is_for_window(),
+        })
+        .collect();
+    // Shift first, because the same keys without it would match as well.
+    all.sort_by_key(|(keys, _)| !keys.modifiers.shift);
+    ui.input_mut(|input| {
+        let mut all = all.iter();
+        all.find(|(keys, _)| input.consume_shortcut(keys))
+            .map(|&(_, command)| command)
+    })
+}
+
+/// The keys and what they do, for reading.
+pub fn help() -> impl Iterator<Item = (String, &'static str)> {
+    let bound = BINDINGS.iter().map(|binding| {
+        let keys: Vec<String> = binding.keys.iter().map(name).collect();
+        (keys.join("  "), binding.does)
+    });
+    bound.chain([("Command-1 to 9".to_owned(), "Open a favourite")])
+}
+
+/// In words, because the font has no symbols for them.
+fn name(keys: &KeyboardShortcut) -> String {
+    let Modifiers {
+        ctrl,
+        shift,
+        command,
+        ..
+    } = keys.modifiers;
+    let held = [(ctrl, "Control-"), (shift, "Shift-"), (command, "Command-")];
+    let held: String = held
+        .iter()
+        .filter_map(|&(is_held, name)| is_held.then_some(name))
+        .collect();
+    let key = match keys.logical_key {
+        Key::Enter => "Return",
+        Key::Backspace => "Delete",
+        key @ (Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight) => key.name(),
+        key => key.symbol_or_name(),
+    };
+    format!("{held}{key}")
+}

@@ -5,6 +5,7 @@ use anyhow::{Context, Result, anyhow};
 use clap::Parser;
 use eframe::egui;
 use midden::app::{App, Mac};
+use midden::cache::Cache;
 use midden::settings::Store;
 use midden::volumes;
 
@@ -23,6 +24,7 @@ fn main() -> Result<()> {
     let settings = home.join("Library/Application Support/midden/settings.toml");
     let mut app = App::new(Mac {
         store: Store::new(settings),
+        scans: Cache::new(home.join("Library/Caches/midden")),
         home,
         drives: volumes::drives,
         choose_folder: || rfd::FileDialog::new().pick_folder(),

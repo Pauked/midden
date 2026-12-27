@@ -41,6 +41,11 @@ impl GoTo {
         };
     }
 
+    /// Ready to type in, keeping what is there.
+    pub fn take_focus(&mut self) {
+        self.wants_focus = true;
+    }
+
     pub fn show_problem(&mut self, problem: String) {
         self.problem = Some(problem);
     }

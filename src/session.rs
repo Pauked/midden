@@ -1,99 +1,119 @@
-//! One scan and the window onto it: a row of buttons, the map, a list of the
-//! folder on show, and a line about what is under the pointer.
+//! One folder's scan, wherever it comes from: the disk, or saved from last time.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use eframe::egui::{self, Key, Sense, Ui};
+use chrono::{DateTime, Datelike, Local};
+use eframe::egui::Ui;
 
-use crate::layout::{self, Block, Rect, Style};
-use crate::list::{List, Pointer};
-use crate::map::{self, Screen};
+use crate::cache::{Cache, Saved};
+use crate::keys::Command;
 use crate::scan::{self, ScanError};
 use crate::settings::Settings;
-use crate::size;
-use crate::tree::{NodeId, SharedTree, Tree};
-use crate::view::View;
-
-/// Seconds between redrawings of the map and list during a scan. Things move as sizes
-/// change, so more often is harder to follow.
-pub(crate) const REDRAW_EVERY: f64 = 1.0;
+use crate::tree::{SharedTree, Tree};
+use crate::window::{self, News, Window, Wish};
 
 /// A running scan, which ends with what it could not read.
 pub type Worker = JoinHandle<Result<Vec<PathBuf>, ScanError>>;
 
 pub struct Session {
+    root: PathBuf,
+    cache: Cache,
     tree: Arc<SharedTree>,
-    worker: Option<Worker>,
     window: Window,
+    work: Option<Work>,
+    saving: Option<JoinHandle<std::io::Result<()>>>,
+    /// When the scan on show was made, if it was a saved one.
+    saved_at: Option<SystemTime>,
+    problem: Option<String>,
 }
 
-/// What the buttons ask for that the session can't do itself.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Wish {
-    OpenAnother,
-    GoToFolder,
+/// What is going on in the background.
+enum Work {
+    /// Adding to the tree on show.
+    Scan(Worker),
+    /// Reading a saved scan. `None` if it was no good.
+    Load(JoinHandle<Option<Saved>>),
+    /// Making a new tree to take the place of the one on show.
+    Refresh(Arc<SharedTree>, Worker),
 }
 
-/// Stops the scan, as nobody will see the rest of it.
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.tree.stop();
+impl Work {
+    fn is_finished(&self) -> bool {
+        match self {
+            Self::Scan(worker) | Self::Refresh(_, worker) => worker.is_finished(),
+            Self::Load(loader) => loader.is_finished(),
+        }
     }
 }
 
-struct Window {
-    view: View,
-    is_scanning: bool,
-    unreadable: usize,
-    laid_out: Option<LaidOut>,
-    list: List,
-    hovered: Option<NodeId>,
-}
-
-/// The blocks for one folder at one window size, kept until either changes or,
-/// during a scan, for [`REDRAW_EVERY`].
-struct LaidOut {
-    folder: NodeId,
-    area: Rect,
-    style: Style,
-    blocks: Vec<Block>,
-    time: f64,
+/// Stops any scan, as nobody will see the rest of it.
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.tree.stop();
+        if let Some(Work::Refresh(tree, _)) = &self.work {
+            tree.stop();
+        }
+    }
 }
 
 impl Session {
-    /// Starts scanning `root` in the background.
+    /// Shows the last scan of `root` if there is one, and scans it if not.
     #[must_use]
-    pub fn scanning(root: PathBuf) -> Self {
-        let tree = Arc::new(SharedTree::new(Tree::new(&root)));
-        let worker = thread::spawn({
-            let tree = Arc::clone(&tree);
-            move || scan::scan(&root, &tree)
+    pub fn open(root: PathBuf, cache: Cache) -> Self {
+        if cache.saved_at(&root).is_none() {
+            return Self::scan(root, cache);
+        }
+        let loader = thread::spawn({
+            let (root, cache) = (root.clone(), cache.clone());
+            move || cache.load(&root)
         });
-        Self::watching(tree, worker)
+        let mut session = Self::with(root.clone(), Arc::new(SharedTree::new(Tree::new(root))));
+        session.cache = cache;
+        session.work = Some(Work::Load(loader));
+        session
+    }
+
+    fn scan(root: PathBuf, cache: Cache) -> Self {
+        let (tree, worker) = start_scan(&root);
+        let mut session = Self::watching(tree, worker);
+        session.cache = cache;
+        session
     }
 
     /// Shows a tree while `worker` adds to it.
     #[must_use]
     pub fn watching(tree: Arc<SharedTree>, worker: Worker) -> Self {
-        let window = Window::new(&tree.lock(), true);
-        Self {
-            tree,
-            worker: Some(worker),
-            window,
-        }
+        let (root, window) = {
+            let tree = tree.lock();
+            (tree.path(tree.root()), Window::new(&tree, true))
+        };
+        let mut session = Self::with(root, tree);
+        session.window = window;
+        session.work = Some(Work::Scan(worker));
+        session
     }
 
     /// Shows a finished tree.
     #[must_use]
     pub fn showing(tree: Tree) -> Self {
-        let window = Window::new(&tree, false);
+        let root = tree.path(tree.root());
+        Self::with(root, Arc::new(SharedTree::new(tree)))
+    }
+
+    fn with(root: PathBuf, tree: Arc<SharedTree>) -> Self {
+        let window = Window::new(&tree.lock(), false);
         Self {
-            tree: Arc::new(SharedTree::new(tree)),
-            worker: None,
+            root,
+            cache: Cache::default(),
+            tree,
             window,
+            work: None,
+            saving: None,
+            saved_at: None,
+            problem: None,
         }
     }
 
@@ -103,9 +123,15 @@ impl Session {
         self.tree.lock().path(self.window.view.folder())
     }
 
+    /// Whether the map is still to come or to change.
     #[must_use]
     pub fn is_scanning(&self) -> bool {
-        self.worker.is_some()
+        self.work.is_some()
+    }
+
+    #[must_use]
+    pub fn is_saving(&self) -> bool {
+        self.saving.is_some()
     }
 
     #[must_use]
@@ -115,218 +141,142 @@ impl Session {
 
     /// Shows a folder that the scan has found. `false` if it has not.
     pub fn show(&mut self, path: &Path) -> bool {
-        let folder = self.tree.lock().folder_at(path);
+        let tree = self.tree.lock();
+        let folder = tree.folder_at(path);
         if let Some(folder) = folder {
-            self.window.view.show(folder);
+            self.window.view.show(&tree, folder);
         }
         folder.is_some()
     }
 
-    /// `takes_keys` is off while something in front of the window has them.
-    pub fn draw(&mut self, ui: &mut Ui, settings: &mut Settings, takes_keys: bool) -> Option<Wish> {
-        let wish = self
-            .window
-            .draw(ui, &self.tree.lock(), settings, takes_keys);
-        if self.is_scanning() {
+    /// Does what a shortcut asks. `false` if there is nowhere to go back to.
+    pub fn obey(&mut self, ui: &Ui, command: Command, settings: &mut Settings) -> bool {
+        if command == Command::Refresh {
+            self.refresh();
+            return true;
+        }
+        self.window.obey(ui, &self.tree.lock(), command, settings)
+    }
+
+    /// Scans again, leaving the map as it is until that is done.
+    pub fn refresh(&mut self) {
+        if self.work.is_none() {
+            let (tree, worker) = start_scan(&self.root);
+            self.work = Some(Work::Refresh(tree, worker));
+            self.problem = None;
+        }
+    }
+
+    pub fn draw(&mut self, ui: &mut Ui, settings: &mut Settings) -> Option<Wish> {
+        let news = self.news();
+        let wish = self.window.draw(ui, &self.tree.lock(), settings, &news);
+        if self.is_scanning() || self.is_saving() {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
+        if wish == Some(Wish::Refresh) {
+            self.refresh();
+            return None;
+        }
         wish
     }
 
-    /// Notices when the scan ends. The error is why it could not finish.
-    pub fn finish_scan(&mut self) -> Result<(), String> {
-        let Some(worker) = self.worker.take_if(|worker| worker.is_finished()) else {
-            return Ok(());
-        };
-        match worker.join() {
-            Ok(Ok(unreadable)) => {
-                self.window.finish(unreadable.len());
-                Ok(())
-            }
-            Ok(Err(error)) => Err(error.to_string()),
-            Err(_) => Err("the scan stopped unexpectedly".to_owned()),
+    fn news(&self) -> News {
+        let banner = self.saved_at.map(|time| {
+            let next = match self.work {
+                None => "Click to refresh.",
+                Some(_) => "Refreshing now.",
+            };
+            format!("Showing a saved scan from {}. {next}", date(time))
+        });
+        let progress = self.work.as_ref().map(|work| match work {
+            Work::Scan(_) => window::found("Scanning", &self.tree.lock()),
+            Work::Load(_) => "Opening the saved scan".to_owned(),
+            Work::Refresh(tree, _) => window::found("Refreshing", &tree.lock()),
+        });
+        News {
+            banner,
+            progress,
+            problem: self.problem.clone(),
         }
+    }
+
+    /// Notices when work in the background ends. The error is why there is
+    /// nothing to show.
+    pub fn finish_work(&mut self) -> Result<(), String> {
+        if let Some(saving) = self.saving.take_if(|saving| saving.is_finished())
+            && let Err(error) = saving.join().unwrap_or_else(|_| Err(stopped()))
+        {
+            self.problem = Some(format!("can't save this scan: {error}"));
+        }
+        match self.work.take_if(|work| work.is_finished()) {
+            None => {}
+            Some(Work::Scan(worker)) => {
+                let unreadable = result(worker)?;
+                self.window.finish(unreadable);
+                self.save(unreadable);
+            }
+            Some(Work::Load(loader)) => match loader.join().ok().flatten() {
+                Some(saved) => {
+                    self.replace_tree(Arc::new(SharedTree::new(saved.tree)), saved.unreadable);
+                    self.saved_at = Some(saved.time);
+                }
+                None => *self = Self::scan(self.root.clone(), self.cache.clone()),
+            },
+            Some(Work::Refresh(tree, worker)) => match result(worker) {
+                Ok(unreadable) => {
+                    self.replace_tree(tree, unreadable);
+                    self.saved_at = None;
+                    self.save(unreadable);
+                }
+                Err(problem) => self.problem = Some(problem),
+            },
+        }
+        Ok(())
+    }
+
+    fn replace_tree(&mut self, tree: Arc<SharedTree>, unreadable: usize) {
+        self.window = self
+            .window
+            .moved_to(&self.tree.lock(), &tree.lock(), unreadable);
+        self.tree = tree;
+    }
+
+    fn save(&mut self, unreadable: usize) {
+        let (cache, tree) = (self.cache.clone(), Arc::clone(&self.tree));
+        self.saving = Some(thread::spawn(move || cache.save(&tree, unreadable)));
     }
 }
 
-impl Window {
-    fn new(tree: &Tree, is_scanning: bool) -> Self {
-        Self {
-            view: View::new(tree),
-            is_scanning,
-            unreadable: 0,
-            laid_out: None,
-            list: List::default(),
-            hovered: None,
-        }
-    }
+fn start_scan(root: &Path) -> (Arc<SharedTree>, Worker) {
+    let tree = Arc::new(SharedTree::new(Tree::new(root)));
+    let worker = thread::spawn({
+        let (root, tree) = (root.to_owned(), Arc::clone(&tree));
+        move || scan::scan(&root, &tree)
+    });
+    (tree, worker)
+}
 
-    /// Draws everything once more, now that nothing will change.
-    fn finish(&mut self, unreadable: usize) {
-        self.is_scanning = false;
-        self.unreadable = unreadable;
-        self.laid_out = None;
-        self.list.refresh();
-    }
-
-    fn draw(
-        &mut self,
-        ui: &mut Ui,
-        tree: &Tree,
-        settings: &mut Settings,
-        takes_keys: bool,
-    ) -> Option<Wish> {
-        let wish = egui::Panel::top("buttons")
-            .show(ui, |ui| self.buttons(ui, tree, settings))
-            .inner;
-        egui::Panel::bottom("status").show(ui, |ui| self.status(ui, tree));
-        let in_list = self.list(ui, tree, settings);
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| self.map(ui, tree, in_list.on));
-        if in_list.clicked {
-            self.view.select(in_list.on);
-        }
-        if in_list.double_clicked {
-            self.view.zoom_in(tree);
-        }
-        let goes_up = |input: &egui::InputState| {
-            input.key_pressed(Key::Escape) || input.key_pressed(Key::Backspace)
-        };
-        if takes_keys && ui.input(goes_up) {
-            self.view.zoom_out(tree);
-        }
-        wish
-    }
-
-    fn buttons(&mut self, ui: &mut Ui, tree: &Tree, settings: &mut Settings) -> Option<Wish> {
-        let mut wish = None;
-        ui.horizontal(|ui| {
-            if ui.button("Open").clicked() {
-                wish = Some(Wish::OpenAnother);
-            }
-            let go = ui.button("Go to Folder");
-            if go.on_hover_text("Shift-Command-G").clicked() {
-                wish = Some(Wish::GoToFolder);
-            }
-            ui.separator();
-            let mut button = |label, enabled| ui.add_enabled(enabled, egui::Button::new(label));
-            if button("Zoom In", self.view.can_zoom_in(tree)).clicked() {
-                self.view.zoom_in(tree);
-            }
-            if button("Zoom Out", self.view.can_zoom_out(tree)).clicked() {
-                self.view.zoom_out(tree);
-            }
-            if button("Zoom Full", self.view.can_zoom_out(tree)).clicked() {
-                self.view.zoom_full(tree);
-            }
-            ui.toggle_value(&mut settings.shows_list, "List");
-            let path = tree.path(self.view.folder());
-            let mut is_favourite = settings.is_favourite(&path);
-            if ui.toggle_value(&mut is_favourite, "Favourite").clicked() {
-                settings.toggle_favourite(&path);
-            }
-            ui.label(describe(tree, self.view.folder()));
-        });
-        wish
-    }
-
-    fn status(&self, ui: &mut Ui, tree: &Tree) {
-        let files = format!("{} files", tree.files());
-        ui.horizontal(|ui| {
-            if self.is_scanning {
-                let found = size::format(tree.size(tree.root()));
-                ui.label(format!("Scanning: {files}, {found}"));
-                ui.separator();
-            }
-            if let Some(node) = self.hovered.or(self.view.selected()) {
-                ui.label(describe(tree, node));
-            } else if !self.is_scanning {
-                ui.label(match self.unreadable {
-                    0 => files,
-                    count => format!("{files}, {count} items could not be read"),
-                });
-            }
-        });
-    }
-
-    fn list(&mut self, ui: &mut Ui, tree: &Tree, settings: &mut Settings) -> Pointer {
-        if !settings.shows_list {
-            return Pointer::default();
-        }
-        let panel = egui::Panel::right("list")
-            .default_size(f32::from(settings.list_width))
-            .size_range(140.0..=600.0)
-            .show(ui, |ui| {
-                self.list.draw(ui, tree, &self.view, self.is_scanning)
-            });
-        settings.list_width = panel.response.rect.width().round() as u16;
-        panel.inner
-    }
-
-    /// `pointed` is the item under the pointer in the list.
-    fn map(&mut self, ui: &mut Ui, tree: &Tree, pointed: Option<NodeId>) {
-        let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
-        let screen = Screen {
-            origin: rect.min,
-            pixels_per_point: ui.pixels_per_point(),
-        };
-        let line = screen.pixels_per_point.round().max(1.0);
-        let area = Rect {
-            x: 0,
-            y: 0,
-            // Leaves room for the last block's outline.
-            w: (rect.width() * screen.pixels_per_point - line) as i32,
-            h: (rect.height() * screen.pixels_per_point - line) as i32,
-        };
-        let style = Style::CLASSIC.scaled(screen.pixels_per_point);
-        self.lay_out(tree, area, style, ui.input(|input| input.time));
-        let blocks = self
-            .laid_out
-            .as_ref()
-            .map_or(&[][..], |laid_out| &laid_out.blocks);
-        let painter = ui.painter_at(rect);
-        map::paint(&painter, &screen, tree, blocks, self.view.selected());
-        if let Some(node) = pointed {
-            map::paint_outline(&painter, &screen, blocks, node);
-        }
-
-        let under_pointer = response.hover_pos().and_then(|point| {
-            let (x, y) = screen.pixel_at(point);
-            layout::block_at(blocks, x, y)?.content.node()
-        });
-        self.hovered = under_pointer.or(pointed);
-        if response.clicked() {
-            self.view.select(under_pointer);
-            self.list.reveal_selected();
-        }
-        if response.double_clicked() {
-            self.view.zoom_in(tree);
-        }
-    }
-
-    fn lay_out(&mut self, tree: &Tree, area: Rect, style: Style, time: f64) {
-        let folder = self.view.folder();
-        let is_current = self.laid_out.as_ref().is_some_and(|laid_out| {
-            let is_due = laid_out.blocks.is_empty() || time - laid_out.time >= REDRAW_EVERY;
-            laid_out.folder == folder
-                && laid_out.area == area
-                && laid_out.style == style
-                && !(self.is_scanning && is_due)
-        });
-        if !is_current {
-            self.laid_out = Some(LaidOut {
-                folder,
-                area,
-                style,
-                blocks: layout::classic(tree, folder, area, &style),
-                time,
-            });
-        }
+/// How many things a finished scan could not read, or why it failed.
+fn result(worker: Worker) -> Result<usize, String> {
+    match worker.join() {
+        Ok(Ok(unreadable)) => Ok(unreadable.len()),
+        Ok(Err(error)) => Err(error.to_string()),
+        Err(_) => Err(stopped().to_string()),
     }
 }
 
-fn describe(tree: &Tree, node: NodeId) -> String {
-    let size = size::format(tree.size(node));
-    format!("{}  ·  {size}", tree.path(node).display())
+fn stopped() -> std::io::Error {
+    std::io::Error::other("the work stopped unexpectedly")
+}
+
+/// `27 December, 14:10`, with the year if it is not this one.
+#[must_use]
+pub fn date(time: SystemTime) -> String {
+    let time: DateTime<Local> = time.into();
+    let format = if time.year() == Local::now().year() {
+        "%-d %B, %H:%M"
+    } else {
+        "%-d %B %Y, %H:%M"
+    };
+    time.format(format).to_string()
 }

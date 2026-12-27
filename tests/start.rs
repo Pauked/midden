@@ -11,6 +11,7 @@ use eframe::egui::{Key, Modifiers, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use midden::app::{App, Mac};
+use midden::cache::Cache;
 use midden::session::Session;
 use midden::settings::{Settings, Store};
 use midden::tree::Tree;
@@ -34,6 +35,7 @@ fn mac(home: &Path, store: Store) -> Mac {
     Mac {
         home: home.to_owned(),
         store,
+        scans: Cache::default(),
         drives: || vec![photos()],
         choose_folder: || None,
     }

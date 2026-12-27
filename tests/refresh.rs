@@ -1,0 +1,188 @@
+//! Opening a saved scan, and refreshing it.
+
+use std::error::Error;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::thread;
+
+use eframe::egui::{Key, Modifiers, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use midden::app::{App, Mac};
+use midden::cache::Cache;
+use midden::settings::Store;
+use tempfile::{TempDir, tempdir};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+struct Disk {
+    _folder: TempDir,
+    root: PathBuf,
+    scans: PathBuf,
+}
+
+/// `films/old/reel`, and somewhere to save scans.
+fn disk() -> Result<Disk, Box<dyn Error>> {
+    let folder = tempdir()?;
+    let base = folder.path().canonicalize()?;
+    let root = base.join("disk");
+    fs::create_dir_all(root.join("films/old"))?;
+    fs::write(root.join("films/old/reel"), vec![1; 100_000])?;
+    Ok(Disk {
+        _folder: folder,
+        root,
+        scans: base.join("scans"),
+    })
+}
+
+fn open(disk: &Disk) -> Harness<'static, App> {
+    let mut app = App::new(Mac {
+        home: PathBuf::from("/Users/sam"),
+        store: Store::default(),
+        scans: Cache::new(disk.scans.clone()),
+        drives: Vec::new,
+        choose_folder: || None,
+    });
+    app.open(&disk.root);
+    let mut harness = Harness::builder()
+        .with_size(vec2(900.0, 700.0))
+        .with_step_dt(0.02)
+        .build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+    wait(&mut harness);
+    harness
+}
+
+fn wait(harness: &mut Harness<'_, App>) {
+    harness.step();
+    while harness.state().is_busy() {
+        thread::yield_now();
+        harness.step();
+    }
+    harness.run_steps(3);
+}
+
+fn has_banner(harness: &Harness<'_, App>) -> bool {
+    harness
+        .query_by_label_contains("Showing a saved scan from")
+        .is_some()
+}
+
+fn has_row(harness: &Harness<'_, App>, name: &str) -> bool {
+    harness
+        .query_by_label_contains(&format!("{name}, "))
+        .is_some()
+}
+
+fn press(harness: &mut Harness<'_, App>, keys: &[Key]) {
+    for &key in keys {
+        harness.key_press(key);
+        harness.run_steps(2);
+    }
+}
+
+#[test]
+fn a_folder_seen_before_opens_as_it_was_until_refreshed() -> TestResult {
+    let disk = disk()?;
+    let harness = open(&disk);
+    assert!(!has_banner(&harness));
+    assert!(has_row(&harness, "films"));
+    drop(harness);
+
+    fs::create_dir(disk.root.join("music"))?;
+    fs::write(disk.root.join("music/song"), vec![1; 50_000])?;
+    let mut harness = open(&disk);
+    assert!(has_banner(&harness));
+    assert!(!has_row(&harness, "music"));
+
+    harness.get_by_label_contains("Click to refresh").click();
+    // The banner stays until the new map is there, so that nothing jumps.
+    while !has_row(&harness, "music") {
+        assert!(has_banner(&harness));
+        harness.step();
+    }
+    wait(&mut harness);
+    assert!(!has_banner(&harness));
+    assert!(has_row(&harness, "music"));
+    drop(harness);
+
+    // The refreshed scan is the one saved.
+    assert!(has_row(&open(&disk), "music"));
+    Ok(())
+}
+
+#[test]
+fn the_start_screen_says_when_a_favourite_was_scanned() -> TestResult {
+    let disk = disk()?;
+    let mut harness = open(&disk);
+    harness.get_by_label("Favourite").click();
+    harness.run_steps(2);
+    harness.get_by_label("Open").click();
+    // Long enough for it to look again.
+    harness.run_steps(120);
+    assert!(harness.query_by_label_contains("scanned ").is_some());
+    Ok(())
+}
+
+#[test]
+fn refreshing_keeps_your_place_and_the_way_back() -> TestResult {
+    let disk = disk()?;
+    let mut harness = open(&disk);
+    let into_old = [Key::ArrowDown, Key::Enter, Key::ArrowDown, Key::Enter];
+    press(&mut harness, &into_old);
+    assert_eq!(harness.state().folder(), Some(disk.root.join("films/old")));
+
+    fs::write(disk.root.join("films/old/new reel"), vec![1; 50_000])?;
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    harness.run_steps(2);
+    wait(&mut harness);
+    assert_eq!(harness.state().folder(), Some(disk.root.join("films/old")));
+    assert!(has_row(&harness, "new reel"));
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::OpenBracket);
+    harness.run_steps(2);
+    assert_eq!(harness.state().folder(), Some(disk.root.join("films")));
+    Ok(())
+}
+
+#[test]
+fn if_the_folder_on_show_is_gone_the_nearest_one_left_is_shown() -> TestResult {
+    let disk = disk()?;
+    let mut harness = open(&disk);
+    let into_old = [Key::ArrowDown, Key::Enter, Key::ArrowDown, Key::Enter];
+    press(&mut harness, &into_old);
+    fs::remove_dir_all(disk.root.join("films/old"))?;
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    harness.run_steps(2);
+    wait(&mut harness);
+    assert_eq!(harness.state().folder(), Some(disk.root.join("films")));
+    Ok(())
+}
+
+#[test]
+fn a_failed_refresh_keeps_the_old_map() -> TestResult {
+    let disk = disk()?;
+    let mut harness = open(&disk);
+    fs::remove_dir_all(&disk.root)?;
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    harness.run_steps(2);
+    wait(&mut harness);
+    assert!(has_row(&harness, "films"));
+    assert!(harness.query_by_label_contains("can't read").is_some());
+    Ok(())
+}
+
+#[test]
+fn a_damaged_saved_scan_is_scanned_again() -> TestResult {
+    let disk = disk()?;
+    drop(open(&disk));
+    for file in fs::read_dir(&disk.scans)? {
+        fs::write(file?.path(), "nonsense")?;
+    }
+    let harness = open(&disk);
+    assert!(!has_banner(&harness));
+    assert!(has_row(&harness, "films"));
+    assert_eq!(
+        harness.state().folder().as_deref(),
+        Some(Path::new(&disk.root))
+    );
+    Ok(())
+}

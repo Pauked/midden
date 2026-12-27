@@ -1,0 +1,308 @@
+//! The window onto a scan: a row of buttons, the map, a list of the folder on
+//! show, and a line about what is under the pointer.
+
+use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Ui};
+
+use crate::keys::Command;
+use crate::layout::{self, Block, Rect, Style};
+use crate::list::{self, List, Pointer};
+use crate::map::{self, Screen};
+use crate::settings::Settings;
+use crate::size;
+use crate::tree::{NodeId, Tree};
+use crate::view::View;
+
+/// Seconds between redrawings of the map and list during a scan. Things move as
+/// sizes change, so more often is harder to follow.
+pub const REDRAW_EVERY: f64 = 1.0;
+const BANNER: Color32 = Color32::from_rgb(255, 191, 71);
+
+/// What the buttons ask for that the window can't do itself.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Wish {
+    OpenAnother,
+    GoToFolder,
+    About,
+    Refresh,
+}
+
+/// What to say besides what is on the map.
+#[derive(Default)]
+pub struct News {
+    /// Shown across the window. Clicking it refreshes.
+    pub banner: Option<String>,
+    /// What is going on, at the bottom.
+    pub progress: Option<String>,
+    pub problem: Option<String>,
+}
+
+pub struct Window {
+    pub view: View,
+    is_scanning: bool,
+    unreadable: usize,
+    laid_out: Option<LaidOut>,
+    list: List,
+    hovered: Option<NodeId>,
+}
+
+/// The blocks for one folder at one window size, kept until either changes or,
+/// during a scan, for [`REDRAW_EVERY`].
+struct LaidOut {
+    folder: NodeId,
+    area: Rect,
+    style: Style,
+    blocks: Vec<Block>,
+    time: f64,
+}
+
+impl Window {
+    pub fn new(tree: &Tree, is_scanning: bool) -> Self {
+        Self {
+            view: View::new(tree),
+            is_scanning,
+            unreadable: 0,
+            laid_out: None,
+            list: List::default(),
+            hovered: None,
+        }
+    }
+
+    /// A window onto a newer scan of the same folder, in the same place.
+    #[must_use]
+    pub fn moved_to(&self, old: &Tree, new: &Tree, unreadable: usize) -> Self {
+        Self {
+            view: self.view.moved_to(old, new),
+            unreadable,
+            ..Self::new(new, false)
+        }
+    }
+
+    /// Draws everything once more, now that nothing will change.
+    pub fn finish(&mut self, unreadable: usize) {
+        self.is_scanning = false;
+        self.unreadable = unreadable;
+        self.laid_out = None;
+        self.list.refresh();
+    }
+
+    pub fn obey(
+        &mut self,
+        ui: &Ui,
+        tree: &Tree,
+        command: Command,
+        settings: &mut Settings,
+    ) -> bool {
+        match command {
+            Command::SelectNext => self.step(ui, tree, 1),
+            Command::SelectPrevious => self.step(ui, tree, -1),
+            Command::OpenSelected => {
+                self.view.select(list::marked(tree, &self.view));
+                self.view.zoom_in(tree);
+            }
+            Command::Up => self.view.zoom_out(tree),
+            Command::Top => self.view.zoom_full(tree),
+            Command::Back if !self.view.back(tree) => return false,
+            Command::Forward => self.view.forward(tree),
+            Command::ToggleList => settings.shows_list = !settings.shows_list,
+            Command::ToggleFavourite => {
+                settings.toggle_favourite(&tree.path(self.view.folder()));
+            }
+            _ => {}
+        }
+        self.list.reveal_selected();
+        true
+    }
+
+    fn step(&mut self, ui: &Ui, tree: &Tree, steps: isize) {
+        let next = self
+            .list
+            .step(ui, tree, &self.view, self.is_scanning, steps);
+        self.view.select(next);
+    }
+
+    pub fn draw(
+        &mut self,
+        ui: &mut Ui,
+        tree: &Tree,
+        settings: &mut Settings,
+        news: &News,
+    ) -> Option<Wish> {
+        let mut wish = egui::Panel::top("buttons")
+            .show(ui, |ui| self.buttons(ui, tree, settings))
+            .inner;
+        if let Some(text) = &news.banner
+            && banner(ui, text)
+        {
+            wish = Some(Wish::Refresh);
+        }
+        egui::Panel::bottom("status").show(ui, |ui| self.status(ui, tree, news));
+        let in_list = self.list(ui, tree, settings);
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| self.map(ui, tree, in_list.on));
+        if in_list.clicked {
+            self.view.select(in_list.on);
+        }
+        if in_list.double_clicked {
+            self.view.zoom_in(tree);
+        }
+        wish
+    }
+
+    fn buttons(&mut self, ui: &mut Ui, tree: &Tree, settings: &mut Settings) -> Option<Wish> {
+        let mut wish = None;
+        ui.horizontal(|ui| {
+            if ui.button("Open").clicked() {
+                wish = Some(Wish::OpenAnother);
+            }
+            if ui.button("Go to Folder").clicked() {
+                wish = Some(Wish::GoToFolder);
+            }
+            ui.separator();
+            let mut button = |label, enabled| ui.add_enabled(enabled, egui::Button::new(label));
+            if button("Zoom In", self.view.can_zoom_in(tree)).clicked() {
+                self.view.zoom_in(tree);
+            }
+            if button("Zoom Out", self.view.can_zoom_out(tree)).clicked() {
+                self.view.zoom_out(tree);
+            }
+            if button("Zoom Full", self.view.can_zoom_out(tree)).clicked() {
+                self.view.zoom_full(tree);
+            }
+            ui.toggle_value(&mut settings.shows_list, "List");
+            let path = tree.path(self.view.folder());
+            let mut is_favourite = settings.is_favourite(&path);
+            if ui.toggle_value(&mut is_favourite, "Favourite").clicked() {
+                settings.toggle_favourite(&path);
+            }
+            if ui.button("About").clicked() {
+                wish = Some(Wish::About);
+            }
+            ui.label(describe(tree, self.view.folder()));
+        });
+        wish
+    }
+
+    fn status(&self, ui: &mut Ui, tree: &Tree, news: &News) {
+        let files = format!("{} files", tree.files());
+        ui.horizontal(|ui| {
+            if let Some(problem) = &news.problem {
+                ui.colored_label(ui.visuals().error_fg_color, problem);
+                ui.separator();
+            }
+            if let Some(progress) = &news.progress {
+                ui.label(progress);
+                ui.separator();
+            }
+            if let Some(node) = self.hovered.or(self.view.selected()) {
+                ui.label(describe(tree, node));
+            } else if !self.is_scanning {
+                ui.label(match self.unreadable {
+                    0 => files,
+                    count => format!("{files}, {count} items could not be read"),
+                });
+            }
+        });
+    }
+
+    fn list(&mut self, ui: &mut Ui, tree: &Tree, settings: &mut Settings) -> Pointer {
+        if !settings.shows_list {
+            return Pointer::default();
+        }
+        let panel = egui::Panel::right("list")
+            .default_size(f32::from(settings.list_width))
+            .size_range(140.0..=600.0)
+            .show(ui, |ui| {
+                self.list.draw(ui, tree, &self.view, self.is_scanning)
+            });
+        settings.list_width = panel.response.rect.width().round() as u16;
+        panel.inner
+    }
+
+    /// `pointed` is the item under the pointer in the list.
+    fn map(&mut self, ui: &mut Ui, tree: &Tree, pointed: Option<NodeId>) {
+        let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
+        let screen = Screen {
+            origin: rect.min,
+            pixels_per_point: ui.pixels_per_point(),
+        };
+        let line = screen.pixels_per_point.round().max(1.0);
+        let area = Rect {
+            x: 0,
+            y: 0,
+            // Leaves room for the last block's outline.
+            w: (rect.width() * screen.pixels_per_point - line) as i32,
+            h: (rect.height() * screen.pixels_per_point - line) as i32,
+        };
+        let style = Style::CLASSIC.scaled(screen.pixels_per_point);
+        self.lay_out(tree, area, style, ui.input(|input| input.time));
+        let blocks = self
+            .laid_out
+            .as_ref()
+            .map_or(&[][..], |laid_out| &laid_out.blocks);
+        let painter = ui.painter_at(rect);
+        map::paint(&painter, &screen, tree, blocks, self.view.selected());
+        if let Some(node) = pointed {
+            map::paint_outline(&painter, &screen, blocks, node);
+        }
+
+        let under_pointer = response.hover_pos().and_then(|point| {
+            let (x, y) = screen.pixel_at(point);
+            layout::block_at(blocks, x, y)?.content.node()
+        });
+        self.hovered = under_pointer.or(pointed);
+        if response.clicked() {
+            self.view.select(under_pointer);
+            self.list.reveal_selected();
+        }
+        if response.double_clicked() {
+            self.view.zoom_in(tree);
+        }
+    }
+
+    fn lay_out(&mut self, tree: &Tree, area: Rect, style: Style, time: f64) {
+        let folder = self.view.folder();
+        let is_current = self.laid_out.as_ref().is_some_and(|laid_out| {
+            let is_due = laid_out.blocks.is_empty() || time - laid_out.time >= REDRAW_EVERY;
+            laid_out.folder == folder
+                && laid_out.area == area
+                && laid_out.style == style
+                && !(self.is_scanning && is_due)
+        });
+        if !is_current {
+            self.laid_out = Some(LaidOut {
+                folder,
+                area,
+                style,
+                blocks: layout::classic(tree, folder, area, &style),
+                time,
+            });
+        }
+    }
+}
+
+/// A strip across the window, all of it a button.
+fn banner(ui: &mut Ui, text: &str) -> bool {
+    egui::Panel::top("banner")
+        .frame(egui::Frame::NONE)
+        .show(ui, |ui| {
+            let text = RichText::new(text).color(Color32::BLACK);
+            let button = egui::Button::new(text)
+                .fill(BANNER)
+                .corner_radius(CornerRadius::ZERO)
+                .min_size(egui::vec2(ui.available_width(), 24.0));
+            ui.add(button).clicked()
+        })
+        .inner
+}
+
+/// How much a scan has found so far.
+pub fn found(doing: &str, tree: &Tree) -> String {
+    let size = size::format(tree.size(tree.root()));
+    format!("{doing}: {} files, {size}", tree.files())
+}
+
+fn describe(tree: &Tree, node: NodeId) -> String {
+    let size = size::format(tree.size(node));
+    format!("{}  ·  {size}", tree.path(node).display())
+}

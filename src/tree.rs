@@ -10,6 +10,14 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NodeId(usize);
 
+impl NodeId {
+    /// Its place in [`Tree::nodes`].
+    #[must_use]
+    pub fn index(self) -> usize {
+        self.0
+    }
+}
+
 /// A folder in a [`Tree`]. Separate from [`NodeId`] so that nothing can
 /// be added inside a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +176,11 @@ impl Tree {
             let mut inside = self.children(folder).iter().copied();
             inside.find(|&node| self.is_folder(node) && self.name(node) == name)
         })
+    }
+
+    /// Everything, in the order it was found: a folder before what is in it.
+    pub fn nodes(&self) -> impl Iterator<Item = NodeId> {
+        (0..self.nodes.len()).map(NodeId)
     }
 
     /// Every folder below the root.

@@ -1,6 +1,6 @@
 [package]
 name = "midden"
-version = "0.0.4"
+version = "0.0.5"
 edition = "2024"
 description = "See what is filling a disk, as one picture"
 license = "MIT"
@@ -8,8 +8,9 @@ publish = false
 
 [dependencies]
 anyhow = "1.0.105"
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 clap = { version = "4.6.10", features = ["derive"] }
-eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "accesskit"] }
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "system_fonts", "accesskit"] }
 libc = "0.2.192"
 rfd = { version = "0.18.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }

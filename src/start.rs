@@ -1,5 +1,6 @@
 //! The first screen: somewhere to type, the drives, and the favourites.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{
@@ -19,12 +20,15 @@ pub enum Choice {
     Open(PathBuf),
     ChooseFolder,
     Back,
+    About,
 }
 
 pub struct Start<'a> {
     pub drives: &'a [Drive],
     pub known: Known<'a>,
     pub problem: Option<&'a str>,
+    /// When each place was last scanned, for reading.
+    pub scanned: &'a HashMap<PathBuf, String>,
 }
 
 impl Start<'_> {
@@ -63,11 +67,14 @@ impl Start<'_> {
             if self.known.scan.is_some() && ui.button("Back to Map").clicked() {
                 choice = Some(Choice::Back);
             }
+            if ui.button("About").clicked() {
+                choice = Some(Choice::About);
+            }
         });
 
         title(ui, "Drives");
         for drive in self.drives {
-            if draw_drive(ui, drive).clicked() {
+            if draw_drive(ui, drive, self.scanned(&drive.path)).clicked() {
                 choice = Some(Choice::Open(drive.path.clone()));
             }
         }
@@ -91,12 +98,17 @@ impl Start<'_> {
                 if ui.small_button("Remove").clicked() {
                     removed = Some(path.clone());
                 }
+                ui.weak(self.scanned(path));
             });
         }
         if let Some(path) = removed {
             settings.toggle_favourite(&path);
         }
         choice
+    }
+
+    fn scanned(&self, path: &Path) -> &str {
+        self.scanned.get(path).map_or("", String::as_str)
     }
 }
 
@@ -107,7 +119,7 @@ fn title(ui: &mut Ui, text: &str) {
 }
 
 /// The drive's name and free space, over a bar of how full it is.
-fn draw_drive(ui: &mut Ui, drive: &Drive) -> Response {
+fn draw_drive(ui: &mut Ui, drive: &Drive, scanned: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
     let room = format!(
         "{} free of {}",
@@ -123,12 +135,19 @@ fn draw_drive(ui: &mut Ui, drive: &Drive) -> Response {
     let line = rect.top() + 13.0;
     let (left, right) = (rect.left() + 10.0, rect.right() - 10.0);
     let colour = look.text_color();
-    painter.text(
+    let name = painter.text(
         pos2(left, line),
         Align2::LEFT_CENTER,
         &drive.name,
         font.clone(),
         colour,
+    );
+    painter.text(
+        pos2(name.right() + 10.0, line),
+        Align2::LEFT_CENTER,
+        scanned,
+        font.clone(),
+        ui.visuals().weak_text_color(),
     );
     painter.text(pos2(right, line), Align2::RIGHT_CENTER, room, font, colour);
 

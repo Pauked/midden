@@ -1,8 +1,11 @@
 //! See what is filling a disk, as one picture.
 
+mod about;
 pub mod app;
 mod bulk;
+pub mod cache;
 mod goto;
+mod keys;
 pub mod layout;
 mod list;
 mod map;
@@ -12,6 +15,8 @@ pub mod session;
 pub mod settings;
 pub mod size;
 mod start;
+mod swipe;
 pub mod tree;
 pub mod view;
 pub mod volumes;
+mod window;

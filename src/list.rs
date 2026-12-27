@@ -7,10 +7,10 @@ use eframe::egui::{
 };
 
 use crate::map;
-use crate::session::REDRAW_EVERY;
 use crate::size;
 use crate::tree::{NodeId, Tree};
 use crate::view::View;
+use crate::window::REDRAW_EVERY;
 
 const ROW_HEIGHT: f32 = 20.0;
 /// Room for the triangle that marks a folder.
@@ -44,6 +44,26 @@ impl List {
         self.reveals_selected = true;
     }
 
+    /// The item `steps` below the marked one, or above it if negative, staying
+    /// within the list. The first item if none is marked.
+    pub fn step(
+        &mut self,
+        ui: &Ui,
+        tree: &Tree,
+        view: &View,
+        is_scanning: bool,
+        steps: isize,
+    ) -> Option<NodeId> {
+        self.put_in_order(ui, tree, view.folder(), is_scanning);
+        let items = &self.order.as_ref()?.items;
+        let marked = marked(tree, view);
+        let next = match items.iter().position(|&item| Some(item) == marked) {
+            Some(index) => index.saturating_add_signed(steps).min(items.len() - 1),
+            None => 0,
+        };
+        items.get(next).copied()
+    }
+
     /// Sorts again when next drawn.
     pub fn refresh(&mut self) {
         self.order = None;
@@ -51,11 +71,9 @@ impl List {
 
     pub fn draw(&mut self, ui: &mut Ui, tree: &Tree, view: &View, is_scanning: bool) -> Pointer {
         let folder = view.folder();
-        self.put_in_order(tree, folder, is_scanning, ui.input(|input| input.time));
+        self.put_in_order(ui, tree, folder, is_scanning);
         let items = self.order.as_ref().map_or(&[][..], |order| &order.items);
-        let marked = view
-            .selected()
-            .and_then(|node| tree.item_holding(folder, node));
+        let marked = marked(tree, view);
         let reveal = std::mem::take(&mut self.reveals_selected)
             .then(|| items.iter().position(|&item| Some(item) == marked))
             .flatten();
@@ -94,7 +112,8 @@ impl List {
         pointer
     }
 
-    fn put_in_order(&mut self, tree: &Tree, folder: NodeId, is_scanning: bool, time: f64) {
+    fn put_in_order(&mut self, ui: &Ui, tree: &Tree, folder: NodeId, is_scanning: bool) {
+        let time = ui.input(|input| input.time);
         let is_current = self.order.as_ref().is_some_and(|order| {
             let is_due = order.items.is_empty() || time - order.time >= REDRAW_EVERY;
             order.folder == folder && !(is_scanning && is_due)
@@ -109,6 +128,12 @@ impl List {
             });
         }
     }
+}
+
+/// The item in the folder on show that is selected, or holds what is.
+pub fn marked(tree: &Tree, view: &View) -> Option<NodeId> {
+    let selected = view.selected()?;
+    tree.item_holding(view.folder(), selected)
 }
 
 struct Look {
