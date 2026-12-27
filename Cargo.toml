@@ -1,0 +1,21 @@
+[package]
+name = "midden"
+version = "0.0.1"
+edition = "2024"
+description = "See what is filling a disk, as one picture"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "accesskit"] }
+thiserror = "2.0.24"
+
+[profile.dev]
+# Line tables keep backtraces readable; full debug info makes target/ huge.
+debug = "line-tables-only"
+
+[dev-dependencies]
+egui_kittest = { version = "0.38.1", features = ["wgpu", "eframe"] }
+tempfile = "3.27.0"

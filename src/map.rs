@@ -1,0 +1,109 @@
+//! Draws the blocks: flat colours with a light and a dark edge, as SpaceMonger
+//! had them.
+
+use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, pos2, vec2};
+
+use crate::layout::{self, Block, Content};
+use crate::size;
+use crate::tree::{NodeId, Tree};
+
+/// One colour for each level, then round again.
+const LEVELS: [Color32; 8] = [
+    Color32::from_rgb(255, 127, 127),
+    Color32::from_rgb(255, 191, 127),
+    Color32::from_rgb(255, 255, 0),
+    Color32::from_rgb(127, 255, 127),
+    Color32::from_rgb(127, 255, 255),
+    Color32::from_rgb(191, 191, 255),
+    Color32::from_rgb(191, 191, 191),
+    Color32::from_rgb(255, 127, 255),
+];
+const FONT: FontId = FontId::proportional(10.0);
+/// A file block at least this big, in points, shows its size under its name.
+const ROOM_FOR_SIZE: (f32, f32) = (48.0, 36.0);
+
+/// Places blocks, which are in whole pixels, on the screen, which is in points.
+pub struct Screen {
+    pub origin: Pos2,
+    pub pixels_per_point: f32,
+}
+
+impl Screen {
+    #[must_use]
+    pub fn pixel_at(&self, point: Pos2) -> (i32, i32) {
+        let offset = (point - self.origin) * self.pixels_per_point;
+        (offset.x.floor() as i32, offset.y.floor() as i32)
+    }
+
+    fn rect(&self, rect: layout::Rect) -> Rect {
+        let corner = vec2(rect.x as f32, rect.y as f32) / self.pixels_per_point;
+        let size = vec2(rect.w as f32, rect.h as f32) / self.pixels_per_point;
+        Rect::from_min_size(self.origin + corner, size)
+    }
+}
+
+pub fn paint(
+    painter: &Painter,
+    screen: &Screen,
+    tree: &Tree,
+    blocks: &[Block],
+    selected: Option<NodeId>,
+) {
+    let line = screen.pixels_per_point.round().max(1.0) / screen.pixels_per_point;
+    for block in blocks {
+        let node = block.content.node();
+        let colour = LEVELS[block.depth % LEVELS.len()];
+        let is_selected = node.is_some() && node == selected;
+        let rect = screen.rect(block.rect);
+        // One line wider than the block, so neighbours share their outline.
+        painter.rect_filled(
+            Rect::from_min_max(rect.min, rect.max + vec2(line, line)),
+            0.0,
+            Color32::BLACK,
+        );
+        if is_selected {
+            paint_label(painter, rect, tree, block, Color32::WHITE);
+            continue;
+        }
+        let inside = Rect::from_min_max(rect.min + vec2(line, line), rect.max);
+        if !inside.is_positive() {
+            continue;
+        }
+        painter.rect_filled(inside, 0.0, colour.lerp_to_gamma(Color32::BLACK, 0.25));
+        painter.rect_filled(
+            Rect::from_min_max(inside.min, inside.max - vec2(line, line)),
+            0.0,
+            colour.lerp_to_gamma(Color32::WHITE, 0.6),
+        );
+        painter.rect_filled(inside.shrink(line), 0.0, colour);
+        paint_label(painter, rect, tree, block, Color32::BLACK);
+    }
+}
+
+fn paint_label(painter: &Painter, rect: Rect, tree: &Tree, block: &Block, colour: Color32) {
+    let Some(node) = block.content.node() else {
+        return;
+    };
+    let name = tree.name(node).to_string_lossy();
+    let painter = painter.with_clip_rect(rect.shrink(1.0).intersect(painter.clip_rect()));
+    let galley = painter.layout_no_wrap(name.into_owned(), FONT, colour);
+    let left = rect.left() + 3.0;
+    if matches!(block.content, Content::Folder(_)) {
+        painter.galley(pos2(left, rect.top() + 0.5), galley, colour);
+        return;
+    }
+    let centred = left.max(rect.center().x - galley.size().x / 2.0);
+    let height = galley.size().y;
+    let shows_size = rect.width() >= ROOM_FOR_SIZE.0 && rect.height() >= ROOM_FOR_SIZE.1;
+    let middle = rect.center().y - if shows_size { height } else { height / 2.0 };
+    painter.galley(pos2(centred, middle), galley, colour);
+    if shows_size {
+        painter.text(
+            pos2(rect.center().x, middle + height),
+            Align2::CENTER_TOP,
+            size::format(tree.size(node)),
+            FONT,
+            colour,
+        );
+    }
+}

@@ -1,0 +1,8 @@
+target
+.DS_Store
+config.toml
+config.dev.toml
+logs/
+project/
+.claude/*
+!.claude/skills/
