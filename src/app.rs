@@ -10,15 +10,16 @@ use eframe::egui::{EventFilter, Id, Modal, Popup, Ui, ViewportCommand};
 use crate::about;
 use crate::cache::Cache;
 use crate::date;
-use crate::disk::{Disk, MacDisk};
+use crate::disk::{Disk, Drive};
 use crate::goto::{GoTo, Known};
 use crate::keys::{self, Command, Listen};
 use crate::options::{self, Picked};
 use crate::session::Session;
 use crate::settings::{Settings, Store};
+use crate::shortcuts;
 use crate::start::{self, Choice, Start};
 use crate::swipe::Swipe;
-use crate::volumes::Drive;
+use crate::system::MacDisk;
 use crate::window::Wish;
 use tracing::{debug, info, warn};
 
@@ -77,7 +78,7 @@ pub struct App {
     saved: Settings,
     session: Option<Session>,
     screen: Screen,
-    shows_about: bool,
+    front: Option<Front>,
     /// How many scans are saved, and their size, while the settings are shown.
     shows_settings: Option<(usize, u64)>,
     swipe: Swipe,
@@ -100,6 +101,13 @@ enum Screen {
     GoToFolder,
 }
 
+/// A window of midden's in front of the rest, only for reading.
+#[derive(Clone, Copy)]
+enum Front {
+    About,
+    Shortcuts,
+}
+
 #[derive(Debug)]
 enum Action {
     Open(PathBuf),
@@ -112,6 +120,7 @@ enum Action {
     Trash(Vec<PathBuf>),
     Show(Screen),
     About,
+    Shortcuts,
     Settings,
 }
 
@@ -131,7 +140,7 @@ impl App {
             settings,
             session: None,
             screen: Screen::Start,
-            shows_about: false,
+            front: None,
             shows_settings: None,
             swipe: Swipe::default(),
             go_to,
@@ -221,7 +230,7 @@ impl App {
     /// Whether something in front of everything else wants an answer.
     fn is_covered(&self) -> bool {
         let is_asking = self.session.as_ref().is_some_and(Session::is_asking);
-        self.shows_about
+        self.front.is_some()
             || self.shows_settings.is_some()
             || (is_asking && self.screen == Screen::Map)
     }
@@ -242,7 +251,8 @@ impl App {
             | Command::GoToFolder
             | Command::OpenFavourite(_)
             | Command::Settings
-            | Command::About => true,
+            | Command::About
+            | Command::Shortcuts => true,
             Command::ShowLog => self.mac.log.is_some(),
             Command::Forward => self.session.is_some(),
             Command::Trash => self.screen == Screen::Map && !self.is_scanning(),
@@ -352,12 +362,18 @@ impl App {
                 }
             }
             Some(Action::Trash(paths)) => self.trash(&paths),
-            Some(Action::About) => self.shows_about = true,
+            Some(Action::About) => self.front = Some(Front::About),
+            Some(Action::Shortcuts) => self.front = Some(Front::Shortcuts),
             Some(Action::Settings) => self.shows_settings = Some(self.mac.scans.usage()),
             None => {}
         }
-        if self.shows_about && about::draw(ui) {
-            self.shows_about = false;
+        let closes = match self.front {
+            Some(Front::About) => about::draw(ui),
+            Some(Front::Shortcuts) => shortcuts::draw(ui),
+            None => false,
+        };
+        if closes {
+            self.front = None;
             self.go_to.take_focus();
         }
         self.draw_settings(ui);
@@ -406,6 +422,7 @@ impl App {
             Command::ChooseFolder => Some(Action::ChooseFolder),
             Command::ShowDrives => Some(Action::Show(Screen::Start)),
             Command::About => Some(Action::About),
+            Command::Shortcuts => Some(Action::Shortcuts),
             Command::Settings => Some(Action::Settings),
             Command::ShowLog => self.mac.log.clone().map(Action::Reveal),
             Command::OpenFavourite(index) => {
@@ -483,6 +500,7 @@ impl App {
             Choice::ChooseFolder => Action::ChooseFolder,
             Choice::Back => Action::Show(Screen::Map),
             Choice::About => Action::About,
+            Choice::Shortcuts => Action::Shortcuts,
         })
     }
 

@@ -9,12 +9,13 @@ use eframe::egui::Ui;
 
 use crate::cache::{Cache, Saved};
 use crate::date;
-use crate::disk::{Disk, MacDisk, Space};
+use crate::disk::{Disk, Space};
 use crate::keys::Command;
 use crate::scan::ScanError;
 use crate::settings::Settings;
 use crate::size;
-use crate::trash::{self, Question};
+use crate::system::{self, MacDisk};
+use crate::trash::Question;
 use crate::tree::{NodeId, SharedTree, Tree};
 use crate::window::{self, News, Window, Wish};
 use tracing::{debug, info, warn};
@@ -282,7 +283,7 @@ impl Session {
 
     fn problem_with(&self, path: &Path, home: &Path) -> Option<String> {
         let shown = path.display();
-        if let Some(reason) = trash::refusal(path, &self.root, home) {
+        if let Some(reason) = system::refusal(path, &self.root, home) {
             return Some(format!("can't move {shown} to the Trash: {reason}"));
         }
         let tree = self.tree.lock();

@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 
-use crate::bulk::{Buffer, Folder, Kind, Listing};
+use crate::system::bulk::{Buffer, Folder, Kind, Listing};
 use crate::tree::{FolderId, SharedTree};
 
 /// More than this was no faster on an SSD.

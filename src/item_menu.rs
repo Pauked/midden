@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use eframe::egui::{Id, Response, Ui};
 
-use crate::apps;
 use crate::disk::Disk;
+use crate::system::apps;
 use crate::tree::{NodeId, Tree};
 use crate::window::Wish;
 

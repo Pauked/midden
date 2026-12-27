@@ -3,9 +3,7 @@
 mod about;
 pub mod app;
 pub mod app_icon;
-pub mod apps;
 pub mod biggest;
-mod bulk;
 pub mod cache;
 mod colour;
 pub mod config;
@@ -20,6 +18,7 @@ pub mod keys;
 pub mod layout;
 mod list;
 pub mod log;
+pub mod mac;
 mod map;
 pub mod neighbour;
 mod options;
@@ -30,6 +29,7 @@ pub mod scan;
 pub mod selection;
 pub mod session;
 pub mod settings;
+mod shortcuts;
 pub mod size;
 mod start;
 mod swipe;
@@ -37,5 +37,8 @@ mod toolbar;
 mod trash;
 pub mod tree;
 pub mod view;
-pub mod volumes;
 mod window;
+
+/// The system this is built for. Everything else asks for it by this name, so
+/// that another could take its place.
+pub use mac as system;

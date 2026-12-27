@@ -222,18 +222,22 @@ fn command_and_a_number_opens_a_favourite() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn about_shows_the_version_and_the_keys_and_takes_the_keyboard() {
+fn the_shortcuts_have_a_window_which_takes_the_keyboard() {
     let mut harness = harness();
     press(&mut harness, Modifiers::COMMAND, Key::Slash);
-    let version = format!("Version {}", env!("CARGO_PKG_VERSION"));
-    assert!(harness.query_by_label(&version).is_some());
-    assert!(harness.query_by_label_contains("Built ").is_some());
-    assert!(harness.query_by_label("Go to a folder by name").is_some());
+    for shortcut in [
+        "Go to a folder by name",
+        "Copy its path",
+        "Close the window",
+    ] {
+        assert!(harness.query_by_label(shortcut).is_some(), "{shortcut}");
+    }
+    assert!(harness.query_by_label_contains("Version ").is_none());
 
     type_keys(&mut harness, &[Key::ArrowDown, Key::ArrowRight]);
     assert!(is_at(&harness, "/disk"));
     type_keys(&mut harness, &[Key::Escape]);
-    assert!(harness.query_by_label(&version).is_none());
+    assert!(harness.query_by_label("Copy its path").is_none());
 }
 
 #[test]
@@ -285,24 +289,24 @@ fn the_window_keys_work_even_with_something_in_front() {
             harness.step();
             assert_eq!(asked(&harness), [expected]);
         }
-        // And again behind the About window.
+        // And again behind the shortcuts.
         press(&mut harness, Modifiers::COMMAND, Key::Slash);
     }
 }
 
 #[test]
 fn a_question_mark_shows_the_shortcuts_except_while_typing() {
-    let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
+    let shown = "Copy its path";
     let mut map = harness();
     press(&mut map, Modifiers::SHIFT, Key::Questionmark);
-    assert!(map.query_by_label(version).is_some());
+    assert!(map.query_by_label(shown).is_some());
     press(&mut map, Modifiers::NONE, Key::Escape);
-    assert!(map.query_by_label(version).is_none());
+    assert!(map.query_by_label(shown).is_none());
 
     // The start screen's box is there to be typed in.
     let mut start = window(App::new(mac(Store::default())));
     press(&mut start, Modifiers::SHIFT, Key::Questionmark);
-    assert!(start.query_by_label(version).is_none());
+    assert!(start.query_by_label(shown).is_none());
 }
 
 #[test]

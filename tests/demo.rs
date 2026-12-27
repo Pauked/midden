@@ -7,9 +7,9 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use eframe::egui::{Event, Key, Modifiers, pos2, vec2};
+use eframe::egui::{Event, Key, Modifiers, accesskit::Toggled, pos2, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use midden::app::App;
 use midden::cache::Cache;
 use midden::config::{Config, Environment};
@@ -334,5 +334,25 @@ fn says_how_much_of_the_drive_is_free_at_every_level() -> TestResult {
     harness.state_mut().open(Path::new("/Users/alex"));
     wait(&mut harness);
     assert!(harness.query_by_label("311 GB free of 994 GB").is_some());
+    Ok(())
+}
+
+#[test]
+fn free_space_is_only_lit_where_it_is_drawn() -> TestResult {
+    let folder = tempdir()?;
+    let mut harness = window(&folder)?;
+    harness.state_mut().open(Path::new("/"));
+    wait(&mut harness);
+    let is_lit = |harness: &Harness<'_, App>| {
+        let button = harness.get_by_label("Free Space");
+        button.accesskit_node().toggled() == Some(Toggled::True)
+    };
+    assert!(is_lit(&harness));
+    harness.state_mut().open(Path::new("/Users"));
+    wait(&mut harness);
+    assert!(!is_lit(&harness));
+    harness.state_mut().ask(Command::Top);
+    harness.run_steps(3);
+    assert!(is_lit(&harness));
     Ok(())
 }

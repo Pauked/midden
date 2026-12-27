@@ -11,10 +11,10 @@ use eframe::egui::{Key, Modifiers, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use midden::app::{App, Mac};
+use midden::disk::Drive;
 use midden::session::Session;
 use midden::settings::{Settings, Store};
 use midden::tree::Tree;
-use midden::volumes::Drive;
 use tempfile::{TempDir, tempdir};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -302,7 +302,8 @@ fn tab_leaves_an_empty_box_for_the_buttons_and_drives() {
     let mut harness = window(App::new(mac(Path::new("/Users/sam"), Store::default())));
     press(&mut harness, Key::Tab);
     assert!(focused(&harness, "Choose Folder…"));
-    press(&mut harness, Key::Tab);
-    press(&mut harness, Key::Tab);
+    for _ in ["About", "Shortcuts", "Photos"] {
+        press(&mut harness, Key::Tab);
+    }
     assert!(focused(&harness, "Photos,"));
 }

@@ -7,9 +7,9 @@ use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use midden::app::{App, Mac};
+use midden::disk::Drive;
 use midden::session::Session;
 use midden::tree::{SharedTree, Tree};
-use midden::volumes::Drive;
 
 /// One folder filling the whole map, holding two files, beside a file too
 /// small to draw.

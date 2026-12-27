@@ -1,19 +1,15 @@
-//! The About window: which midden this is, and every shortcut.
+//! The About window: which midden this is, and who made it.
 
-use eframe::egui::{
-    ColorImage, Grid, Id, Modal, ScrollArea, TextureHandle, TextureOptions, Ui, vec2,
-};
+use eframe::egui::{ColorImage, Id, Modal, TextureHandle, TextureOptions, Ui, vec2};
 
 use crate::app_icon;
-use crate::keys;
 
 const ICON_SIZE: f32 = 72.0;
 
 /// `true` once it should close.
 pub fn draw(ui: &Ui) -> bool {
     let modal = Modal::new(Id::unique("about")).show(ui.ctx(), |ui| {
-        let screen = ui.ctx().content_rect().size();
-        ui.set_width(460.0_f32.min(screen.x - 40.0));
+        ui.set_width(360.0_f32.min(ui.ctx().content_rect().width() - 40.0));
         ui.horizontal(|ui| {
             icon(ui);
             ui.vertical(|ui| {
@@ -26,21 +22,6 @@ pub fn draw(ui: &Ui) -> bool {
         ui.label("See what is filling a disk, as one picture.");
         ui.label("Made by Paul Healey.");
         ui.weak("Inspired by SpaceMonger, by Sean Werkema.");
-        ui.separator();
-        ScrollArea::vertical()
-            .max_height((screen.y - 260.0).max(80.0))
-            .show(ui, |ui| {
-                Grid::new("keys")
-                    .num_columns(2)
-                    .spacing([24.0, 6.0])
-                    .show(ui, |ui| {
-                        for (keys, does) in keys::help() {
-                            ui.strong(keys);
-                            ui.label(does);
-                            ui.end_row();
-                        }
-                    });
-            });
         ui.add_space(6.0);
         ui.button("Close").clicked()
     });

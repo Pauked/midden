@@ -73,9 +73,12 @@ pub fn draw(
         if ui.add(list).clicked() {
             settings.shows_list = !settings.shows_list;
         }
-        let free_space =
-            button(Icon::Pie, "Free Space", Command::ToggleWholeDisk).on(settings.shows_whole_disk);
-        if ui.add_enabled(has_free_space, free_space).clicked() {
+        // Not lit in a folder, as none is on show there.
+        let free_space = button(Icon::Pie, "Free Space", Command::ToggleWholeDisk)
+            .on(settings.shows_whole_disk && has_free_space);
+        let free_space = ui.add_enabled(has_free_space, free_space);
+        let free_space = free_space.on_disabled_hover_text(NO_FREE_SPACE);
+        if free_space.clicked() {
             settings.shows_whole_disk = !settings.shows_whole_disk;
         }
         ui.separator();
@@ -111,6 +114,9 @@ pub fn draw(
     });
     wish
 }
+
+/// Why that button does nothing.
+const NO_FREE_SPACE: &str = "Only shown at the top of a whole drive";
 
 struct Button {
     icon: Icon,

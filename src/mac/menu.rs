@@ -4,9 +4,9 @@
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
+use crate::app::App;
+use crate::keys::{self, Command};
 use eframe::egui::Context;
-use midden::app::App;
-use midden::keys::{self, Command};
 use muda::accelerator::Accelerator;
 use muda::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use objc2::MainThreadMarker;
@@ -45,7 +45,7 @@ const WHOLE_DISK: (&str, Command) = ("Show or Hide Free Space", Command::ToggleW
 const COLOURS: (&str, Command) = ("Change Colours", Command::NextColours);
 const SETTINGS: (&str, Command) = ("Settings…", Command::Settings);
 const LOG: (&str, Command) = ("Show Log in Finder", Command::ShowLog);
-const SHORTCUTS: (&str, Command) = ("Keyboard Shortcuts", Command::About);
+const SHORTCUTS: (&str, Command) = ("Keyboard Shortcuts", Command::Shortcuts);
 
 pub struct Menus {
     /// Kept because the menus go if it does.
@@ -176,7 +176,7 @@ fn accelerator(command: Command) -> Option<Accelerator> {
 #[cfg(test)]
 mod tests {
     use super::{BIGGEST, COLOURS, FILE, GO, LIST, SETTINGS, SHORTCUTS, WHOLE_DISK, accelerator};
-    use midden::keys::Command;
+    use crate::keys::Command;
 
     #[test]
     fn every_item_shows_its_shortcut() {

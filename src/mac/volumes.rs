@@ -6,17 +6,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr;
 
-use crate::disk::Space;
+use crate::disk::Drive;
 
 const VOLUMES: &str = "/Volumes";
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Drive {
-    pub name: String,
-    pub path: PathBuf,
-    pub total: u64,
-    pub free: u64,
-}
 
 /// The main disk, then the others by name. Asks only for what macOS already
 /// knows, so a sleeping drive is not woken.
@@ -25,16 +17,6 @@ pub fn drives() -> Vec<Drive> {
     let mut drives: Vec<Drive> = mounted().iter().filter_map(drive).collect();
     drives.sort_by_key(|drive| (drive.path != Path::new("/"), drive.name.to_lowercase()));
     drives
-}
-
-/// The space on the drive at `root`, if it is one.
-#[must_use]
-pub fn space(drives: &[Drive], root: &Path) -> Option<Space> {
-    let drive = drives.iter().find(|drive| drive.path == root)?;
-    Some(Space {
-        total: drive.total,
-        free: drive.free,
-    })
 }
 
 /// Whether the drive a path is on is there, judged without looking at the disk.
@@ -115,7 +97,8 @@ fn main_disk_name() -> Option<String> {
 mod tests {
     use std::path::Path;
 
-    use super::{Drive, drives, is_connected, is_listed};
+    use super::{drives, is_connected, is_listed};
+    use crate::disk::Drive;
 
     #[test]
     fn lists_the_main_disk_first_with_its_size() {

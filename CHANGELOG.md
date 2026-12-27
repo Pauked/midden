@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.15
+
+### Added
+
+- The window opens where you left it, at the same size
+
+### Changed
+
+- The keyboard shortcuts have a window of their own, in groups: `?`, Help > Keyboard Shortcuts, or the button on the start screen. About is only about midden
+- The Free Space button is not lit in a folder, where there is none to show, and says why
+- Everything that only works on a Mac is in one folder of the source, `src/mac`, so that Linux could have one beside it. Nothing works differently
+
 ## 0.0.14
 
 ### Added

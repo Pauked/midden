@@ -13,11 +13,10 @@ use std::time::{Duration, SystemTime};
 
 use crate::app::Mac;
 use crate::cache::Cache;
-use crate::disk::{Disk, Space};
+use crate::disk::{self, Disk, Drive, Space};
 use crate::scan::ScanError;
 use crate::settings::{Settings, SettingsError, Store};
 use crate::tree::{NodeId, SharedTree, Tree};
-use crate::volumes::{self, Drive};
 use contents::{MAIN, PHOTOS};
 
 pub const HOME: &str = "/Users/alex";
@@ -157,7 +156,7 @@ impl Disk for DemoDisk {
     }
 
     fn space(&self, root: &Path) -> Option<Space> {
-        volumes::space(&drives(), root)
+        disk::space(&drives(), root)
     }
 
     fn apps_for(&self, _file: &Path) -> Vec<PathBuf> {

@@ -57,7 +57,7 @@ Nothing is scanned until you pick it, and it is only ever read.
 | `Command-,` | Show the settings |
 | `Control-Command-F` | Fill the screen, or stop |
 | `Command-M`, `Command-W` | Minimise or close the window |
-| `?` or `Command-/` | Show the version, build date and these shortcuts |
+| `?` or `Command-/` | Show these shortcuts |
 
 Most of these are in the menus too.
 
@@ -78,8 +78,9 @@ Discs and read-only disk images are not in the list of drives, as there is
 nothing to clear on them.
 
 midden is light or dark as the Mac is, unless Settings says otherwise. Settings
-are kept in
-`~/Library/Application Support/midden/settings.toml`.
+are kept in `~/Library/Application Support/midden/settings.toml`. The window
+opens where it was last time, at the same size, which macOS keeps with the app's
+preferences.
 
 The latest scan of each of the last ten folders is kept in
 `~/Library/Caches/midden`, to show again without waiting. These files hold the

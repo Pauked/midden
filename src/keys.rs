@@ -1,4 +1,5 @@
-//! Every keyboard shortcut, in one table that the About window also shows.
+//! Every keyboard shortcut, in one table that the Keyboard Shortcuts
+//! window also shows.
 
 use eframe::egui::{Key, KeyboardShortcut, Modifiers, Ui};
 
@@ -34,6 +35,7 @@ pub enum Command {
     /// Counting from 0.
     OpenFavourite(usize),
     About,
+    Shortcuts,
     ShowLog,
     FullScreen,
     Minimise,
@@ -43,6 +45,56 @@ pub enum Command {
 impl Command {
     fn is_for_window(self) -> bool {
         matches!(self, Self::FullScreen | Self::Minimise | Self::CloseWindow)
+    }
+}
+
+/// The shortcuts that are shown together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    GettingAround,
+    Files,
+    /// What to show, and the window itself.
+    Window,
+}
+
+impl Group {
+    pub const ALL: [Self; 3] = [Self::GettingAround, Self::Files, Self::Window];
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::GettingAround => "Getting around",
+            Self::Files => "Files and folders",
+            Self::Window => "What is shown",
+        }
+    }
+
+    fn has(self, command: Command) -> bool {
+        let group = match command {
+            Command::AddNext
+            | Command::AddPrevious
+            | Command::Refresh
+            | Command::Reveal
+            | Command::QuickLook
+            | Command::CopyPath
+            | Command::OpenFile
+            | Command::OpenFileWith
+            | Command::Trash
+            | Command::ToggleFavourite => Self::Files,
+            Command::ToggleList
+            | Command::ToggleBiggest
+            | Command::ToggleWholeDisk
+            | Command::NextColours
+            | Command::Settings
+            | Command::About
+            | Command::Shortcuts
+            | Command::ShowLog
+            | Command::FullScreen
+            | Command::Minimise
+            | Command::CloseWindow => Self::Window,
+            _ => Self::GettingAround,
+        };
+        self == group
     }
 }
 
@@ -100,7 +152,7 @@ const BINDINGS: &[Binding] = &[
     Binding {
         command: Command::Right,
         keys: &[key(NONE, Key::ArrowRight)],
-        does: "Open the selected folder. With no list, the arrows move on the map",
+        does: "Open the selected folder",
     },
     Binding {
         command: Command::Left,
@@ -110,7 +162,7 @@ const BINDINGS: &[Binding] = &[
     Binding {
         command: Command::OpenSelected,
         keys: &[key(NONE, Key::Enter), key(COMMAND, Key::ArrowDown)],
-        does: "Open the selected folder, or the one a big file is in",
+        does: "The same, or go to a big file's folder",
     },
     Binding {
         command: Command::Up,
@@ -207,7 +259,7 @@ const BINDINGS: &[Binding] = &[
         does: "Show the settings",
     },
     Binding {
-        command: Command::About,
+        command: Command::Shortcuts,
         keys: &[key(NONE, Key::Questionmark), key(COMMAND, Key::Slash)],
         does: "Show this window",
     },
@@ -273,13 +325,25 @@ fn is_arrow(key: Key) -> bool {
     )
 }
 
+/// Getting around with keys that aren't one command each.
+const OTHERS: [(&str, &str); 2] = [
+    ("Command-1 to 9", "Open a favourite"),
+    ("Arrows, with no list", "Go from block to block on the map"),
+];
+
 /// The keys and what they do, for reading.
-pub fn help() -> impl Iterator<Item = (String, &'static str)> {
-    let bound = BINDINGS.iter().map(|binding| {
+pub fn help(group: Group) -> impl Iterator<Item = (String, &'static str)> {
+    let bindings = BINDINGS.iter();
+    let bound = bindings.filter(move |binding| group.has(binding.command));
+    let bound = bound.map(|binding| {
         let keys: Vec<String> = binding.keys.iter().map(name).collect();
         (keys.join("  "), binding.does)
     });
-    bound.chain([("Command-1 to 9".to_owned(), "Open a favourite")])
+    let others = match group {
+        Group::GettingAround => &OTHERS[..],
+        _ => &[],
+    };
+    bound.chain(others.iter().map(|&(keys, does)| (keys.to_owned(), does)))
 }
 
 /// The first of a command's keys, for reading.

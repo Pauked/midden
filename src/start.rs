@@ -8,11 +8,12 @@ use eframe::egui::{
     Stroke, StrokeKind, TextStyle, Ui, UiBuilder, WidgetInfo, accesskit::Role, pos2, vec2,
 };
 
+use crate::disk::Drive;
 use crate::goto::{GoTo, Known, shorten};
 use crate::icon::{self, Icon};
 use crate::settings::Settings;
 use crate::size;
-use crate::volumes::{Drive, is_connected};
+use crate::system::volumes::is_connected;
 
 const WIDTH: f32 = 560.0;
 
@@ -22,6 +23,7 @@ pub enum Choice {
     ChooseFolder,
     Back,
     About,
+    Shortcuts,
 }
 
 pub struct Start<'a> {
@@ -74,6 +76,9 @@ impl Start<'_> {
             }
             if button(ui, "About") {
                 choice = Some(Choice::About);
+            }
+            if button(ui, "Shortcuts") {
+                choice = Some(Choice::Shortcuts);
             }
         });
 
