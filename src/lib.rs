@@ -9,7 +9,7 @@ pub mod demo;
 pub mod disk;
 mod goto;
 mod item_menu;
-mod keys;
+pub mod keys;
 pub mod layout;
 mod list;
 mod map;

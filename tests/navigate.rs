@@ -295,3 +295,18 @@ fn the_window_keys_work_even_with_something_in_front() {
         press(&mut harness, Modifiers::COMMAND, Key::Slash);
     }
 }
+
+#[test]
+fn a_question_mark_shows_the_shortcuts_except_while_typing() {
+    let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
+    let mut map = harness();
+    press(&mut map, Modifiers::SHIFT, Key::Questionmark);
+    assert!(map.query_by_label(version).is_some());
+    press(&mut map, Modifiers::NONE, Key::Escape);
+    assert!(map.query_by_label(version).is_none());
+
+    // The start screen's box is there to be typed in.
+    let mut start = window(App::new(mac(Store::default())));
+    press(&mut start, Modifiers::SHIFT, Key::Questionmark);
+    assert!(start.query_by_label(version).is_none());
+}

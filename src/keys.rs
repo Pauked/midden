@@ -140,7 +140,7 @@ const BINDINGS: &[Binding] = &[
     },
     Binding {
         command: Command::About,
-        keys: &[key(COMMAND, Key::Slash)],
+        keys: &[key(NONE, Key::Questionmark), key(COMMAND, Key::Slash)],
         does: "Show this window",
     },
     Binding {
@@ -204,6 +204,15 @@ pub fn help() -> impl Iterator<Item = (String, &'static str)> {
         (keys.join("  "), binding.does)
     });
     bound.chain([("Command-1 to 9".to_owned(), "Open a favourite")])
+}
+
+/// A command's keys as a menu wants them, like `Shift+Command+G`. A menu can
+/// only have keys held with Command.
+#[must_use]
+pub fn for_menu(command: Command) -> Option<String> {
+    let binding = BINDINGS.iter().find(|binding| binding.command == command)?;
+    let keys = binding.keys.iter().find(|keys| keys.modifiers.command)?;
+    Some(name(keys).replace('-', "+"))
 }
 
 /// In words, because the font has no symbols for them.

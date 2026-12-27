@@ -45,7 +45,9 @@ Nothing is scanned until you pick it, and it is only ever read.
 | `Command-L` | Show or hide the list |
 | `Control-Command-F` | Fill the screen, or stop |
 | `Command-M`, `Command-W` | Minimise or close the window |
-| `Command-/` | Show the version, build date and these shortcuts |
+| `?` or `Command-/` | Show the version, build date and these shortcuts |
+
+Most of these are in the menus too.
 
 Sizes are the space used on disk. A file with several hard links is counted
 once, links are not followed, and other disks mounted inside the folder are
@@ -58,6 +60,10 @@ nothing to clear on them. Settings are kept in
 The latest scan of each of the last ten folders is kept in
 `~/Library/Caches/midden`, to show again without waiting. These files hold the
 names of your files, so only you can read them. They can be deleted at any time.
+
+macOS asks before an app looks in Desktop, Documents, Downloads or another
+drive, and hides some folders without asking. For complete sizes, turn midden on
+in System Settings > Privacy & Security > Full Disk Access.
 
 ## Demo
 

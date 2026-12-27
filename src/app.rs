@@ -51,6 +51,8 @@ pub struct App {
     scanned: HashMap<PathBuf, String>,
     problem: Option<String>,
     title: String,
+    /// What a menu has asked for.
+    asked: Option<Command>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -93,6 +95,7 @@ impl App {
             scanned: HashMap::new(),
             problem,
             title: String::new(),
+            asked: None,
         }
     }
 
@@ -138,6 +141,27 @@ impl App {
         };
         if let (Err(problem), Some(session)) = (shown, &mut self.session) {
             session.show_problem(problem);
+        }
+    }
+
+    /// Does what a menu asks for, when next drawn.
+    pub fn ask(&mut self, command: Command) {
+        self.asked = Some(command);
+    }
+
+    /// Whether a command would do anything just now.
+    #[must_use]
+    pub fn offers(&self, command: Command) -> bool {
+        let is_covered = self.shows_about || self.screen == Screen::GoToFolder;
+        match command {
+            Command::FullScreen | Command::Minimise | Command::CloseWindow => true,
+            _ if is_covered => false,
+            Command::ChooseFolder
+            | Command::GoToFolder
+            | Command::OpenFavourite(_)
+            | Command::About => true,
+            Command::Forward => self.session.is_some(),
+            _ => self.screen == Screen::Map,
         }
     }
 
@@ -221,8 +245,11 @@ impl App {
         self.save_settings(ui);
     }
 
-    /// What the keyboard or trackpad asks for.
+    /// What a menu, the keyboard or the trackpad asks for.
     fn command(&mut self, ui: &Ui) -> Option<Action> {
+        if let Some(asked) = self.asked.take() {
+            return self.offers(asked).then(|| self.obey(ui, asked)).flatten();
+        }
         let is_covered = self.shows_about || Popup::is_any_open(ui.ctx());
         if is_covered || self.screen == Screen::GoToFolder {
             change_window(ui, keys::pressed(ui, Listen::ForWindow)?);
@@ -237,6 +264,11 @@ impl App {
             Listen::WithCommand
         };
         let command = keys::pressed(ui, listen).or_else(|| self.swipe.finished(ui))?;
+        self.obey(ui, command)
+    }
+
+    fn obey(&mut self, ui: &Ui, command: Command) -> Option<Action> {
+        let is_map = self.screen == Screen::Map;
         match command {
             Command::FullScreen | Command::Minimise | Command::CloseWindow => {
                 change_window(ui, command);

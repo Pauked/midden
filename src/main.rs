@@ -1,3 +1,5 @@
+mod menu;
+
 use std::env;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,6 +15,8 @@ use midden::demo;
 use midden::disk::MacDisk;
 use midden::settings::Store;
 use midden::volumes;
+
+use menu::Menus;
 
 /// See what is filling a disk, as one picture.
 #[derive(Parser)]
@@ -47,8 +51,29 @@ fn main() -> Result<()> {
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
-    eframe::run_native("midden", options, Box::new(|_| Ok(Box::new(app))))
-        .map_err(|error| anyhow!("{error}"))
+    eframe::run_native(
+        "midden",
+        options,
+        Box::new(|creation| {
+            let menus = Menus::new(&creation.egui_ctx)?;
+            Ok(Box::new(Midden { app, menus }))
+        }),
+    )
+    .map_err(|error| anyhow!("{error}"))
+}
+
+/// The app and its menus.
+struct Midden {
+    app: App,
+    menus: Menus,
+}
+
+impl eframe::App for Midden {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.menus.ask(&mut self.app);
+        self.app.draw(ui);
+        self.menus.update(&self.app);
+    }
 }
 
 fn this_mac() -> Result<Mac> {

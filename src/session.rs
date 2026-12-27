@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
-use chrono::{DateTime, Datelike, Local};
 use eframe::egui::Ui;
+use jiff::ZonedDateTime;
 
 use crate::cache::{Cache, Saved};
 use crate::disk::{Disk, MacDisk};
@@ -308,11 +308,15 @@ fn stopped() -> std::io::Error {
 /// `27 December, 14:10`, with the year if it is not the same as `now`.
 #[must_use]
 pub fn date(time: SystemTime, now: SystemTime) -> String {
-    let [time, now]: [DateTime<Local>; 2] = [time, now].map(Into::into);
+    let local = |time| ZonedDateTime::try_from(time).ok();
+    // Only a damaged file could be dated beyond the year 9999.
+    let (Some(time), Some(now)) = (local(time), local(now)) else {
+        return "an unknown date".to_owned();
+    };
     let format = if time.year() == now.year() {
         "%-d %B, %H:%M"
     } else {
         "%-d %B %Y, %H:%M"
     };
-    time.format(format).to_string()
+    time.strftime(format).to_string()
 }

@@ -4,6 +4,7 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
+use std::time::{Duration, UNIX_EPOCH};
 
 use eframe::egui::{Key, Modifiers, vec2};
 use egui_kittest::Harness;
@@ -11,6 +12,7 @@ use egui_kittest::kittest::Queryable;
 use midden::app::{App, Mac};
 use midden::cache::Cache;
 use midden::disk::MacDisk;
+use midden::session::date;
 use midden::settings::Store;
 use tempfile::{TempDir, tempdir};
 
@@ -189,4 +191,13 @@ fn a_damaged_saved_scan_is_scanned_again() -> TestResult {
         Some(Path::new(&disk.root))
     );
     Ok(())
+}
+
+#[test]
+fn a_date_has_its_year_only_if_that_is_not_this_year() {
+    let day = |number: u64| UNIX_EPOCH + Duration::from_secs(number * 86_400 + 43_200);
+    // 1 and 2 January 1971, and 2 June 1970, at midday UTC.
+    let (new_year, next_day, june) = (day(365), day(366), day(152));
+    assert!(date(new_year, next_day).starts_with("1 January, "));
+    assert!(date(june, next_day).starts_with("2 June 1970, "));
 }

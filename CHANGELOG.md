@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.8
+
+### Added
+
+- Menus across the top of the screen, with the same shortcuts as the keyboard. What would do nothing just now is greyed out
+- `?` shows the keyboard shortcuts, as `Command-/` does
+- An app icon, a small map of a disk, drawn by `cargo run --example icon`
+
+### Changed
+
+- Dates use jiff, as chrono is no longer maintained
+
+### Fixed
+
+- "About midden" in the menu opens the About window, not an empty macOS one
+
 ## 0.0.7
 
 ### Added
