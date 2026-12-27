@@ -5,12 +5,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use eframe::egui::{Id, Modal, Popup, Ui, ViewportCommand};
+use eframe::egui::{EventFilter, Id, Modal, Popup, Ui, ViewportCommand};
 
 use crate::about;
 use crate::cache::Cache;
 use crate::date;
-use crate::disk::Disk;
+use crate::disk::{Disk, MacDisk};
 use crate::goto::{GoTo, Known};
 use crate::keys::{self, Command, Listen};
 use crate::options::{self, Picked};
@@ -35,12 +35,40 @@ pub struct Mac {
     pub drives: fn() -> Vec<Drive>,
     /// Asks for a folder with the usual window.
     pub choose_folder: fn() -> Option<PathBuf>,
+    /// Opens a file in the app given, or the usual one.
+    pub open: fn(&Path, Option<&Path>) -> io::Result<()>,
+    /// Asks for an app with the usual window.
+    pub choose_app: fn() -> Option<PathBuf>,
+    /// Shows what is in a file without opening it.
+    pub quick_look: fn(&Path) -> io::Result<()>,
     /// Shows a file or folder in the Finder.
     pub reveal: fn(&Path) -> io::Result<()>,
     /// Moves a file or folder to the Trash.
     pub trash: fn(&Path) -> io::Result<()>,
     /// What midden says it did, if it says so anywhere.
     pub log: Option<PathBuf>,
+}
+
+impl Mac {
+    /// One where nothing is saved and nothing outside the app happens, to start
+    /// from when most of it doesn't matter.
+    #[must_use]
+    pub fn inert(home: impl Into<PathBuf>) -> Self {
+        Self {
+            home: home.into(),
+            store: Store::default(),
+            scans: Cache::default(),
+            disk: &MacDisk,
+            drives: Vec::new,
+            choose_folder: || None,
+            open: |_, _| Ok(()),
+            choose_app: || None,
+            quick_look: |_| Ok(()),
+            reveal: |_| Ok(()),
+            trash: |_| Ok(()),
+            log: None,
+        }
+    }
 }
 
 pub struct App {
@@ -64,7 +92,7 @@ pub struct App {
     asked: Option<Command>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Screen {
     Start,
     Map,
@@ -72,12 +100,16 @@ enum Screen {
     GoToFolder,
 }
 
+#[derive(Debug)]
 enum Action {
     Open(PathBuf),
+    OpenFile(PathBuf, Option<PathBuf>),
+    OpenFileWithOther(PathBuf),
+    QuickLook(PathBuf),
     ChooseFolder,
     Reveal(PathBuf),
-    AskToTrash(PathBuf),
-    Trash(PathBuf),
+    AskToTrash(Vec<PathBuf>),
+    Trash(Vec<PathBuf>),
     Show(Screen),
     About,
     Settings,
@@ -147,11 +179,11 @@ impl App {
         }
     }
 
-    fn reveal(&mut self, path: &Path) {
+    /// Has the Mac do something with a file or folder.
+    fn hand_over(&mut self, path: &Path, act: impl Fn(&Mac) -> io::Result<()>) {
         // A saved scan can be out of date.
         let shown = if self.mac.disk.is_folder(path).is_some() {
-            (self.mac.reveal)(path)
-                .map_err(|error| format!("can't show {}: {error}", path.display()))
+            act(&self.mac).map_err(|error| format!("can't show {}: {error}", path.display()))
         } else {
             Err(format!("{} isn't there any more", path.display()))
         };
@@ -160,21 +192,29 @@ impl App {
         }
     }
 
-    /// Moves something to the Trash, now that it has been agreed to.
-    fn trash(&mut self, path: &Path) {
+    /// Moves things to the Trash, now that it has been agreed to.
+    fn trash(&mut self, paths: &[PathBuf]) {
         let Some(session) = &mut self.session else {
             return;
         };
         // Checked again, as the question may have been there for hours.
-        if let Some(problem) = session.trash_problem(path, &self.mac.home) {
+        if let Some(problem) = session.trash_problem(paths, &self.mac.home) {
             return session.show_problem(problem);
         }
-        match (self.mac.trash)(path) {
-            Ok(()) => session.trashed(path),
-            Err(error) => session.show_problem(format!(
-                "can't move {} to the Trash: {error}",
-                path.display()
-            )),
+        let trash = |path: &PathBuf| {
+            (self.mac.trash)(path)
+                .map_err(|error| format!("can't move {} to the Trash: {error}", path.display()))
+        };
+        // Stops at the first that macOS refuses, as the rest are likely to go
+        // the same way.
+        let refused = paths
+            .iter()
+            .enumerate()
+            .find_map(|(index, path)| Some((index, trash(path).err()?)));
+        let moved = refused.as_ref().map_or(paths.len(), |(index, _)| *index);
+        session.trashed(&paths[..moved]);
+        if let Some((_, problem)) = refused {
+            session.show_problem(problem);
         }
     }
 
@@ -206,6 +246,10 @@ impl App {
             Command::ShowLog => self.mac.log.is_some(),
             Command::Forward => self.session.is_some(),
             Command::Trash => self.screen == Screen::Map && !self.is_scanning(),
+            Command::OpenFile | Command::OpenFileWith => {
+                let session = self.session.as_ref();
+                self.screen == Screen::Map && session.and_then(Session::selected_file).is_some()
+            }
             Command::ToggleWholeDisk => {
                 let session = self.session.as_ref();
                 self.screen == Screen::Map && session.is_some_and(Session::shows_a_drive)
@@ -263,6 +307,10 @@ impl App {
             self.screen = Screen::Start;
             self.fail(problem);
         }
+        let theme = self.settings.appearance.theme();
+        if ui.ctx().options(|options| options.theme_preference) != theme {
+            ui.ctx().set_theme(theme);
+        }
         self.look_for_drives(ui);
         let action = self.command(ui);
         let action = action.or_else(|| dropped_folder(ui).map(Action::Open));
@@ -271,7 +319,11 @@ impl App {
             Screen::Map | Screen::GoToFolder => self.draw_map(ui),
         };
         // Done last, when nothing is holding the tree.
-        match action.or(picked) {
+        let action = action.or(picked);
+        if let Some(action) = &action {
+            debug!(?action, "doing");
+        }
+        match action {
             Some(Action::Open(path)) => self.open(&path),
             Some(Action::ChooseFolder) => {
                 if let Some(path) = (self.mac.choose_folder)() {
@@ -282,13 +334,24 @@ impl App {
                 self.go_to.reset();
                 self.screen = screen;
             }
-            Some(Action::Reveal(path)) => self.reveal(&path),
-            Some(Action::AskToTrash(path)) => {
-                if let Some(session) = &mut self.session {
-                    session.ask_to_trash(&path, &self.mac.home);
+            Some(Action::Reveal(path)) => self.hand_over(&path, |mac| (mac.reveal)(&path)),
+            Some(Action::OpenFile(path, app)) => {
+                self.hand_over(&path, |mac| (mac.open)(&path, app.as_deref()));
+            }
+            Some(Action::OpenFileWithOther(path)) => {
+                if let Some(app) = (self.mac.choose_app)() {
+                    self.hand_over(&path, |mac| (mac.open)(&path, Some(&app)));
                 }
             }
-            Some(Action::Trash(path)) => self.trash(&path),
+            Some(Action::QuickLook(path)) => {
+                self.hand_over(&path, |mac| (mac.quick_look)(&path));
+            }
+            Some(Action::AskToTrash(paths)) => {
+                if let Some(session) = &mut self.session {
+                    session.ask_to_trash(&paths, &self.mac.home);
+                }
+            }
+            Some(Action::Trash(paths)) => self.trash(&paths),
             Some(Action::About) => self.shows_about = true,
             Some(Action::Settings) => self.shows_settings = Some(self.mac.scans.usage()),
             None => {}
@@ -312,15 +375,22 @@ impl App {
             change_window(ui, keys::pressed(ui, Listen::ForWindow)?);
             return None;
         }
-        // On the start screen they are for typing with. Elsewhere, a button
-        // reached with Tab has them.
-        let is_map = self.screen == Screen::Map;
-        let listen = if is_map && ui.memory(|memory| memory.focused().is_none()) {
-            Listen::All
-        } else {
-            Listen::WithCommand
+        let button = ui.memory(|memory| memory.focused());
+        let listen = match (self.screen, button) {
+            (Screen::Map, None) => Listen::All,
+            (Screen::Map, Some(button)) => {
+                keep_arrows(ui, button);
+                Listen::WithArrows
+            }
+            // Plain keys are for typing with.
+            _ => Listen::WithCommand,
         };
-        let command = keys::pressed(ui, listen).or_else(|| self.swipe.finished(ui))?;
+        let command = keys::pressed(ui, listen);
+        if let (Listen::WithArrows, Some(_), Some(button)) = (listen, command, button) {
+            // The keyboard is back with the files.
+            ui.memory_mut(|memory| memory.surrender_focus(button));
+        }
+        let command = command.or_else(|| self.swipe.finished(ui))?;
         self.obey(ui, command)
     }
 
@@ -347,9 +417,21 @@ impl App {
                 let session = self.session.as_ref()?;
                 Some(Action::Reveal(session.target()))
             }
+            Command::QuickLook if is_map => {
+                let session = self.session.as_ref()?;
+                Some(Action::QuickLook(session.target()))
+            }
+            Command::OpenFile if is_map => {
+                let file = self.session.as_ref()?.selected_file()?;
+                Some(Action::OpenFile(file, None))
+            }
+            Command::OpenFileWith if is_map => {
+                let file = self.session.as_ref()?.selected_file()?;
+                Some(Action::OpenFileWithOther(file))
+            }
             Command::Trash if is_map => {
                 let session = self.session.as_ref()?;
-                Some(Action::AskToTrash(session.target()))
+                Some(Action::AskToTrash(session.targets()))
             }
             _ if is_map => {
                 let session = self.session.as_mut()?;
@@ -417,9 +499,13 @@ impl App {
             Wish::GoToFolder => Some(Action::Show(Screen::GoToFolder)),
             Wish::About => Some(Action::About),
             Wish::Settings => Some(Action::Settings),
-            Wish::AskToTrash(path) => Some(Action::AskToTrash(path)),
-            Wish::Trash(path) => Some(Action::Trash(path)),
+            Wish::AskToTrash(paths) => Some(Action::AskToTrash(paths)),
+            Wish::Trash(paths) => Some(Action::Trash(paths)),
             Wish::Reveal(path) => Some(Action::Reveal(path)),
+            Wish::Open(path) => Some(Action::OpenFile(path, None)),
+            Wish::OpenWith(path, app) => Some(Action::OpenFile(path, Some(app))),
+            Wish::OpenWithOther(path) => Some(Action::OpenFileWithOther(path)),
+            Wish::QuickLook(path) => Some(Action::QuickLook(path)),
             Wish::Refresh => None,
         }
     }
@@ -471,6 +557,17 @@ impl App {
             self.problem = Some(error.to_string());
         }
     }
+}
+
+/// Stops egui moving from button to button with the arrows, which are for going
+/// through the files. Tab does that.
+fn keep_arrows(ui: &Ui, button: Id) {
+    let arrows = EventFilter {
+        horizontal_arrows: true,
+        vertical_arrows: true,
+        ..EventFilter::default()
+    };
+    ui.memory_mut(|memory| memory.set_focus_lock_filter(button, arrows));
 }
 
 fn change_window(ui: &Ui, command: Command) {

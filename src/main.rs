@@ -1,4 +1,5 @@
 mod menu;
+mod quick_look;
 
 use std::env;
 use std::io;
@@ -102,6 +103,12 @@ fn this_mac() -> Result<Mac> {
         disk: &MacDisk,
         drives: volumes::drives,
         reveal,
+        open,
+        choose_app: || {
+            let apps = rfd::FileDialog::new().add_filter("Apps", &["app"]);
+            apps.set_directory("/Applications").pick_file()
+        },
+        quick_look: quick_look::show,
         trash,
         choose_folder: || rfd::FileDialog::new().pick_folder(),
     })
@@ -125,10 +132,23 @@ fn trash(path: &Path) -> io::Result<()> {
 }
 
 fn reveal(path: &Path) -> io::Result<()> {
-    let status = Command::new("/usr/bin/open").arg("-R").arg(path).status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(io::Error::other("the Finder refused"))
+    run_open(Command::new("/usr/bin/open").arg("-R").arg(path))
+}
+
+fn open(path: &Path, app: Option<&Path>) -> io::Result<()> {
+    let mut command = Command::new("/usr/bin/open");
+    if let Some(app) = app {
+        command.arg("-a").arg(app);
     }
+    run_open(command.arg(path))
+}
+
+fn run_open(command: &mut Command) -> io::Result<()> {
+    let output = command.output()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let why = String::from_utf8_lossy(&output.stderr);
+    let why = why.lines().next().unwrap_or("macOS refused");
+    Err(io::Error::other(why.to_owned()))
 }

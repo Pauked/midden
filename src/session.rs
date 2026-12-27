@@ -15,7 +15,7 @@ use crate::scan::ScanError;
 use crate::settings::Settings;
 use crate::size;
 use crate::trash::{self, Question};
-use crate::tree::{SharedTree, Tree};
+use crate::tree::{NodeId, SharedTree, Tree};
 use crate::window::{self, News, Window, Wish};
 use tracing::{debug, info, warn};
 
@@ -222,6 +222,22 @@ impl Session {
         self.tree.lock().path(self.window.target())
     }
 
+    /// Everything selected, or else the folder on show.
+    #[must_use]
+    pub fn targets(&self) -> Vec<PathBuf> {
+        let tree = self.tree.lock();
+        let nodes = self.window.targets(&tree);
+        nodes.iter().map(|&node| tree.path(node)).collect()
+    }
+
+    /// The file that is selected, if one is.
+    #[must_use]
+    pub fn selected_file(&self) -> Option<PathBuf> {
+        let tree = self.tree.lock();
+        let selected = self.window.view.selected()?;
+        (!tree.is_folder(selected)).then(|| tree.path(selected))
+    }
+
     /// Says what went wrong, until something else is done.
     pub fn show_problem(&mut self, problem: String) {
         warn!("{problem}");
@@ -234,27 +250,37 @@ impl Session {
         self.question.is_some()
     }
 
-    /// Asks before moving something to the Trash, or says why it can't be.
-    pub fn ask_to_trash(&mut self, path: &Path, home: &Path) {
+    /// Asks before moving things to the Trash, or says why they can't be.
+    pub fn ask_to_trash(&mut self, paths: &[PathBuf], home: &Path) {
         self.notice = None;
-        self.problem = self.trash_problem(path, home);
+        self.problem = self.trash_problem(paths, home);
         if self.problem.is_none() {
             let tree = self.tree.lock();
             let scanned = self
                 .scanned_at
                 .map(|time| date::format(time, self.disk.now()));
-            self.question = tree
-                .node_at(path)
-                .map(|node| Question::new(&tree, node, scanned.as_deref()));
+            let nodes: Vec<NodeId> = paths.iter().filter_map(|path| tree.node_at(path)).collect();
+            self.question = Some(Question::new(&tree, &nodes, scanned.as_deref()));
         }
     }
 
-    /// Why something on the map can't be moved to the Trash.
+    /// Why things on the map can't be moved to the Trash. One that can't be is
+    /// enough to leave them all alone.
     #[must_use]
-    pub fn trash_problem(&self, path: &Path, home: &Path) -> Option<String> {
+    pub fn trash_problem(&self, paths: &[PathBuf], home: &Path) -> Option<String> {
         if self.is_scanning() {
             return Some("nothing can be moved to the Trash during a scan".to_owned());
         }
+        let problem = paths
+            .iter()
+            .find_map(|path| self.problem_with(path, home))?;
+        Some(match paths.len() {
+            1 => problem,
+            count => format!("{problem}. None of the {count} items was moved"),
+        })
+    }
+
+    fn problem_with(&self, path: &Path, home: &Path) -> Option<String> {
         let shown = path.display();
         if let Some(reason) = trash::refusal(path, &self.root, home) {
             return Some(format!("can't move {shown} to the Trash: {reason}"));
@@ -266,16 +292,20 @@ impl Session {
             .then(|| format!("{shown} has gone or changed since the scan, so was left alone"))
     }
 
-    /// Takes something that is now in the Trash off the map.
-    pub fn trashed(&mut self, path: &Path) {
+    /// Takes things that are now in the Trash off the map.
+    pub fn trashed(&mut self, paths: &[PathBuf]) {
         let mut tree = self.tree.lock();
-        let Some(node) = tree.node_at(path) else {
-            return;
+        let nodes: Vec<NodeId> = paths.iter().filter_map(|path| tree.node_at(path)).collect();
+        let name = match nodes[..] {
+            [] => return,
+            [node] => tree.name(node).to_string_lossy().into_owned(),
+            _ => format!("{} items", nodes.len()),
         };
-        let bytes = tree.size(node);
-        let name = tree.name(node).to_string_lossy().into_owned();
-        info!(path = %path.display(), bytes, "moved to the Trash");
-        tree.remove(node);
+        let bytes: u64 = nodes.iter().map(|&node| tree.size(node)).sum();
+        for node in nodes {
+            info!(path = %tree.path(node).display(), bytes = tree.size(node), "moved to the Trash");
+            tree.remove(node);
+        }
         self.window.leave_out_gone(&tree);
         drop(tree);
         self.trashed += bytes;
@@ -307,8 +337,8 @@ impl Session {
             .and_then(|question| question.draw(ui));
         if let Some(answer) = answer {
             let question = self.question.take();
-            let path = question.map(|question| question.path);
-            return path.filter(|_| answer).map(Wish::Trash);
+            let paths = question.map(|question| question.paths);
+            return paths.filter(|_| answer).map(Wish::Trash);
         }
         if self.is_scanning() || self.is_saving() {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
@@ -341,6 +371,7 @@ impl Session {
             .scanned_at
             .map(|time| format!("scanned {}", date::format(time, self.disk.now())));
         News {
+            disk: self.disk,
             name: self.name.clone(),
             space: self.space,
             trashed: self.trashed,

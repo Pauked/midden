@@ -51,14 +51,26 @@ impl GoTo {
         self.problem = Some(problem);
     }
 
+    /// Whether the arrows are free to leave the box.
+    pub fn is_idle(&self, ui: &Ui) -> bool {
+        self.text.is_empty() && ui.memory(|memory| memory.has_focus(box_id()))
+    }
+
     /// Returns the folder to go to, once one is picked.
     pub fn draw(&mut self, ui: &mut Ui, known: &Known<'_>) -> Option<PathBuf> {
-        let id = Id::unique("go to folder");
+        let id = box_id();
         let has_focus = ui.memory(|memory| memory.has_focus(id));
+        let has_suggestions = !self.suggestions.is_empty();
         // Taken before the box sees them, as it would move the cursor or let go.
-        let pressed =
-            |key| has_focus && ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
-        let (enter, tab) = (pressed(Key::Enter), pressed(Key::Tab));
+        // With nothing to pick from, they are for moving to what is below.
+        let pressed = |key| {
+            has_focus
+                && has_suggestions
+                && ui.input_mut(|input| input.consume_key(Modifiers::NONE, key))
+        };
+        let enter =
+            has_focus && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+        let tab = pressed(Key::Tab);
         let (up, down) = (pressed(Key::ArrowUp), pressed(Key::ArrowDown));
         if up || down {
             self.choose_next(down);
@@ -73,7 +85,7 @@ impl GoTo {
                 .id(id)
                 .hint_text("Go to a folder: type a path, or part of a name")
                 .desired_width(f32::INFINITY)
-                .lock_focus(true),
+                .lock_focus(has_suggestions),
         );
         if std::mem::take(&mut self.wants_focus) {
             response.request_focus();
@@ -232,4 +244,8 @@ impl Lister {
             _ => &[],
         }
     }
+}
+
+fn box_id() -> Id {
+    Id::unique("go to folder")
 }

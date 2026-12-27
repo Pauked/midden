@@ -1,11 +1,12 @@
 //! Which folder is on show, what is selected, and where you have been.
 
+use crate::selection::Selection;
 use crate::tree::{NodeId, Tree};
 
 #[derive(Debug)]
 pub struct View {
     folder: NodeId,
-    selected: Option<NodeId>,
+    pub selection: Selection,
     /// Folders to go back to, the last one first to be used.
     behind: Vec<NodeId>,
     /// Folders to go forward to again after going back.
@@ -17,7 +18,7 @@ impl View {
     pub fn new(tree: &Tree) -> Self {
         Self {
             folder: tree.root(),
-            selected: None,
+            selection: Selection::default(),
             behind: Vec::new(),
             ahead: Vec::new(),
         }
@@ -28,18 +29,19 @@ impl View {
         self.folder
     }
 
+    /// The item picked last.
     #[must_use]
     pub fn selected(&self) -> Option<NodeId> {
-        self.selected
+        self.selection.last()
     }
 
     pub fn select(&mut self, node: Option<NodeId>) {
-        self.selected = node;
+        self.selection.only(node);
     }
 
     #[must_use]
     pub fn can_zoom_in(&self, tree: &Tree) -> bool {
-        self.selected.is_some_and(|node| can_open(tree, node))
+        self.selected().is_some_and(|node| can_open(tree, node))
     }
 
     #[must_use]
@@ -49,7 +51,7 @@ impl View {
 
     /// Shows the selected folder on its own.
     pub fn zoom_in(&mut self, tree: &Tree) {
-        if let Some(node) = self.selected.filter(|&node| can_open(tree, node)) {
+        if let Some(node) = self.selected().filter(|&node| can_open(tree, node)) {
             self.show(tree, node);
         }
     }
@@ -57,11 +59,11 @@ impl View {
     /// Shows a folder on its own, or a file in the folder it is in.
     pub fn open(&mut self, tree: &Tree, node: NodeId) {
         if tree.is_folder(node) {
-            self.selected = Some(node);
+            self.select(Some(node));
             self.zoom_in(tree);
         } else if let Some(folder) = tree.parent(node) {
             self.show(tree, folder);
-            self.selected = Some(node);
+            self.select(Some(node));
         }
     }
 
@@ -108,10 +110,9 @@ impl View {
         let folder = std::iter::successors(Some(self.folder), |&folder| old.parent(folder))
             .find_map(|folder| find(&folder))
             .unwrap_or(new.root());
-        let selected = self.selected.and_then(|node| new.node_at(&old.path(node)));
         Self {
             folder,
-            selected,
+            selection: self.selection.moved(|node| new.node_at(&old.path(node))),
             behind: self.behind.iter().filter_map(find).collect(),
             ahead: self.ahead.iter().filter_map(find).collect(),
         }
@@ -124,7 +125,7 @@ impl View {
         self.folder = std::iter::successors(Some(self.folder), |&folder| tree.parent(folder))
             .find(is_here)
             .unwrap_or(tree.root());
-        self.selected = self.selected.filter(is_here);
+        self.selection = self.selection.moved(|node| Some(node).filter(is_here));
         self.behind.retain(is_here);
         self.ahead.retain(is_here);
     }
@@ -132,7 +133,7 @@ impl View {
     /// Selects what was just left, if it is in the new folder, so you can carry
     /// on from there.
     fn move_to(&mut self, tree: &Tree, folder: NodeId) {
-        self.selected = tree.item_holding(folder, self.folder);
+        self.select(tree.item_holding(folder, self.folder));
         self.folder = folder;
     }
 }

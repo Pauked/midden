@@ -1,27 +1,113 @@
 //! What can be done with a file or folder, from a click with two fingers.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use eframe::egui::Response;
+use eframe::egui::{Id, Response, Ui};
 
+use crate::apps;
+use crate::disk::Disk;
+use crate::tree::{NodeId, Tree};
 use crate::window::Wish;
 
-pub fn show(response: &Response, path: impl Fn() -> PathBuf) -> Option<Wish> {
+pub fn show(
+    response: &Response,
+    tree: &Tree,
+    nodes: &[NodeId],
+    disk: &'static dyn Disk,
+) -> Option<Wish> {
     let mut wish = None;
     response.context_menu(|ui| {
+        let &[node] = nodes else {
+            wish = for_several(ui, tree, nodes);
+            return;
+        };
+        let path = tree.path(node);
+        if !tree.is_folder(node) {
+            if ui.button("Open").clicked() {
+                wish = Some(Wish::Open(path.clone()));
+            }
+            if let Some(picked) = open_with(ui, &path, disk) {
+                wish = Some(picked);
+            }
+        }
+        if ui.button("Quick Look").clicked() {
+            wish = Some(Wish::QuickLook(path.clone()));
+        }
+        ui.separator();
         if ui.button("Reveal in Finder").clicked() {
-            wish = Some(Wish::Reveal(path()));
-            ui.close();
+            wish = Some(Wish::Reveal(path.clone()));
         }
         if ui.button("Copy Path").clicked() {
-            ui.ctx().copy_text(path().display().to_string());
+            ui.ctx().copy_text(path.display().to_string());
             ui.close();
         }
         ui.separator();
         if ui.button("Move to Trash…").clicked() {
-            wish = Some(Wish::AskToTrash(path()));
+            wish = Some(Wish::AskToTrash(vec![path]));
+        }
+        if wish.is_some() {
             ui.close();
         }
     });
     wish
+}
+
+/// Only what makes sense for them all at once.
+fn for_several(ui: &mut Ui, tree: &Tree, nodes: &[NodeId]) -> Option<Wish> {
+    let count = nodes.len();
+    if ui.button(format!("Copy {count} Paths")).clicked() {
+        ui.ctx().copy_text(tree.paths_as_text(nodes));
+        ui.close();
+    }
+    ui.separator();
+    let trash = ui.button(format!("Move {count} Items to Trash…"));
+    trash.clicked().then(|| {
+        ui.close();
+        Wish::AskToTrash(nodes.iter().map(|&node| tree.path(node)).collect())
+    })
+}
+
+/// The first app is the one that Open uses.
+fn open_with(ui: &mut Ui, path: &Path, disk: &'static dyn Disk) -> Option<Wish> {
+    let menu = ui.menu_button("Open With", |ui| {
+        let mut wish = None;
+        let apps = apps_for(ui, path, disk);
+        for (index, app) in apps.iter().enumerate() {
+            let name = apps::name(app);
+            let label = match index {
+                0 => format!("{name} (usual)"),
+                _ => name,
+            };
+            if ui.button(label).clicked() {
+                wish = Some(Wish::OpenWith(path.to_owned(), app.clone()));
+            }
+            if index == 0 {
+                ui.separator();
+            }
+        }
+        if apps.len() > 1 {
+            ui.separator();
+        }
+        if ui.button("Other…").clicked() {
+            wish = Some(Wish::OpenWithOther(path.to_owned()));
+        }
+        wish
+    });
+    menu.inner.flatten()
+}
+
+/// Asked for once for each file, not for every frame its menu is open.
+fn apps_for(ui: &Ui, path: &Path, disk: &'static dyn Disk) -> Arc<Vec<PathBuf>> {
+    type Asked = (PathBuf, Arc<Vec<PathBuf>>);
+    let id = Id::unique("apps");
+    let known: Option<Asked> = ui.data(|data| data.get_temp(id));
+    match known {
+        Some((asked, apps)) if asked == path => apps,
+        _ => {
+            let apps = Arc::new(disk.apps_for(path));
+            ui.data_mut(|data| data.insert_temp(id, (path.to_owned(), Arc::clone(&apps))));
+            apps
+        }
+    }
 }

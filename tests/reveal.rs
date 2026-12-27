@@ -8,11 +8,8 @@ use eframe::egui::{Key, Modifiers, OutputCommand, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use midden::app::{App, Mac};
-use midden::cache::Cache;
-use midden::disk::MacDisk;
 use midden::keys::Command;
 use midden::session::Session;
-use midden::settings::Store;
 use midden::tree::Tree;
 use tempfile::tempdir;
 
@@ -27,15 +24,8 @@ fn window(root: &Path) -> Harness<'static, App> {
     let old = tree.add_folder(films, "old");
     tree.add_file(old, "reel", 3_000_000);
     let mut app = App::new(Mac {
-        home: PathBuf::from("/Users/sam"),
-        store: Store::default(),
-        scans: Cache::default(),
-        disk: &MacDisk,
-        drives: Vec::new,
-        choose_folder: || None,
         reveal: |path| fs::write(mark(path), ""),
-        trash: |_| Ok(()),
-        log: None,
+        ..Mac::inert("/Users/sam")
     });
     app.show(Session::showing(tree));
     let mut harness = Harness::builder()

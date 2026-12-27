@@ -20,6 +20,10 @@ const FILE: &[Entry] = &[
     Some(("Choose Folder…", Command::ChooseFolder)),
     Some(("Go to Folder…", Command::GoToFolder)),
     None,
+    Some(("Open File", Command::OpenFile)),
+    Some(("Open File With…", Command::OpenFileWith)),
+    Some(("Quick Look", Command::QuickLook)),
+    None,
     Some(("Scan Again", Command::Refresh)),
     Some(("Reveal in Finder", Command::Reveal)),
     Some(("Copy Path", Command::CopyPath)),
@@ -172,6 +176,7 @@ fn accelerator(command: Command) -> Option<Accelerator> {
 #[cfg(test)]
 mod tests {
     use super::{BIGGEST, COLOURS, FILE, GO, LIST, SETTINGS, SHORTCUTS, WHOLE_DISK, accelerator};
+    use midden::keys::Command;
 
     #[test]
     fn every_item_shows_its_shortcut() {
@@ -184,7 +189,9 @@ mod tests {
             &SHORTCUTS,
         ]);
         for &(label, command) in entries {
-            assert!(accelerator(command).is_some(), "none for {label}");
+            // Command-O is for the drives, so these have none.
+            let has_none = matches!(command, Command::OpenFile | Command::OpenFileWith);
+            assert_ne!(accelerator(command).is_some(), has_none, "{label}");
         }
     }
 }

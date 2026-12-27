@@ -258,3 +258,81 @@ fn what_is_moved_to_the_trash_is_still_in_use() -> TestResult {
     assert!(can_point_at(&mut harness, "Not in this scan  ·  24.0 GB"));
     Ok(())
 }
+
+#[test]
+fn it_can_be_light_or_dark_whatever_the_mac_is() -> TestResult {
+    let folder = tempdir()?;
+    let mut harness = window(&folder)?;
+    for (name, is_dark) in [("Light", false), ("Dark", true)] {
+        harness.state_mut().ask(Command::Settings);
+        harness.run_steps(3);
+        harness.get_by_label(name).click();
+        harness.run_steps(3);
+        assert_eq!(harness.ctx.global_style().visuals.dark_mode, is_dark);
+        harness.get_by_label("Close").click();
+        harness.run_steps(3);
+    }
+    Ok(())
+}
+
+#[test]
+fn the_arrows_go_through_the_files_even_after_tab() -> TestResult {
+    let folder = tempdir()?;
+    let mut harness = window(&folder)?;
+    harness.state_mut().open(Path::new("/"));
+    wait(&mut harness);
+    for _ in 0..3 {
+        harness.key_press(Key::Tab);
+        harness.run_steps(3);
+    }
+    assert!(harness.ctx.memory(|memory| memory.focused().is_some()));
+    // Users, with alex in it.
+    for key in [
+        Key::ArrowDown,
+        Key::ArrowRight,
+        Key::ArrowDown,
+        Key::ArrowRight,
+    ] {
+        harness.key_press(key);
+        harness.run_steps(3);
+        assert!(harness.ctx.memory(|memory| memory.focused().is_none()));
+    }
+    assert_eq!(harness.state().folder(), Some("/Users/alex".into()));
+    Ok(())
+}
+
+#[test]
+fn with_no_list_the_arrows_go_from_block_to_block() -> TestResult {
+    let folder = tempdir()?;
+    let mut harness = window(&folder)?;
+    harness.state_mut().open(Path::new("/"));
+    wait(&mut harness);
+    harness.state_mut().ask(Command::ToggleList);
+    harness.run_steps(3);
+    let mut press = |key| {
+        harness.key_press(key);
+        harness.run_steps(3);
+        harness.state().folder()
+    };
+    // The largest first, then what is to the right of it and back.
+    press(Key::ArrowRight);
+    press(Key::ArrowRight);
+    press(Key::ArrowLeft);
+    assert_eq!(press(Key::Enter), Some("/Users".into()));
+    assert_eq!(press(Key::Escape), Some("/".into()));
+    press(Key::ArrowRight);
+    assert_ne!(press(Key::Enter), Some("/Users".into()));
+    Ok(())
+}
+
+#[test]
+fn says_how_much_of_the_drive_is_free_at_every_level() -> TestResult {
+    let folder = tempdir()?;
+    let mut harness = window(&folder)?;
+    harness.state_mut().open(Path::new("/"));
+    wait(&mut harness);
+    harness.state_mut().open(Path::new("/Users/alex"));
+    wait(&mut harness);
+    assert!(harness.query_by_label("311 GB free of 994 GB").is_some());
+    Ok(())
+}

@@ -12,8 +12,6 @@ use egui_kittest::kittest::Queryable;
 use midden::app::{App, Mac};
 use midden::cache::Cache;
 use midden::date::format as date;
-use midden::disk::MacDisk;
-use midden::settings::Store;
 use tempfile::{TempDir, tempdir};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -40,15 +38,8 @@ fn disk() -> Result<Disk, Box<dyn Error>> {
 
 fn open(disk: &Disk) -> Harness<'static, App> {
     let mut app = App::new(Mac {
-        home: PathBuf::from("/Users/sam"),
-        store: Store::default(),
         scans: Cache::new(disk.scans.clone()),
-        disk: &MacDisk,
-        drives: Vec::new,
-        choose_folder: || None,
-        reveal: |_| Ok(()),
-        trash: |_| Ok(()),
-        log: None,
+        ..Mac::inert("/Users/sam")
     });
     app.open(&disk.root);
     let mut harness = Harness::builder()

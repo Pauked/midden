@@ -12,9 +12,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use midden::app::{App, Mac};
 use midden::cache::Cache;
-use midden::disk::MacDisk;
 use midden::keys::Command;
-use midden::settings::Store;
 use tempfile::{TempDir, tempdir_in};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -48,15 +46,9 @@ fn trash(path: &Path) -> io::Result<()> {
 
 fn open(disk: &Disk, trash: fn(&Path) -> io::Result<()>) -> Harness<'static, App> {
     let mut app = App::new(Mac {
-        home: PathBuf::from("/Users/sam"),
-        store: Store::default(),
         scans: Cache::new(disk.root.with_file_name("scans")),
-        disk: &MacDisk,
-        drives: Vec::new,
-        choose_folder: || None,
-        reveal: |_| Ok(()),
         trash,
-        log: None,
+        ..Mac::inert("/Users/sam")
     });
     app.open(&disk.root);
     let mut harness = Harness::builder()
@@ -190,5 +182,102 @@ fn a_refusal_from_macos_changes_nothing() -> TestResult {
     click(&mut harness, "Move to Trash");
     assert!(says(&harness, "to the Trash: not allowed"));
     assert!(says(&harness, "films, "));
+    Ok(())
+}
+
+const SHIFT: Modifiers = Modifiers::SHIFT;
+
+fn add(harness: &mut Harness<'_, App>, row: &str, held: Modifiers) {
+    harness.get_by_label_contains(row).click_modifiers(held);
+    harness.run_steps(3);
+}
+
+#[test]
+fn several_go_together_after_one_question() -> TestResult {
+    let disk = disk()?;
+    let mut harness = open(&disk, trash);
+    add(&mut harness, "films, ", Modifiers::NONE);
+    add(&mut harness, "note, ", Modifiers::COMMAND);
+    assert!(says(&harness, "2 selected"));
+    ask(&mut harness, Command::Trash);
+    assert!(says(&harness, "Move 2 items to the Trash?"));
+    assert!(says(&harness, "in 3 files, when scanned"));
+    click(&mut harness, "Move to Trash");
+    assert!(!disk.root.join("films").exists());
+    assert!(!disk.root.join("note").exists());
+    assert!(says(&harness, "Moved 2 items to the Trash"));
+    assert!(!says(&harness, "selected"));
+    Ok(())
+}
+
+#[test]
+fn one_that_has_changed_keeps_them_all() -> TestResult {
+    let disk = disk()?;
+    let mut harness = open(&disk, trash);
+    ask(&mut harness, Command::SelectNext);
+    harness.key_press_modifiers(SHIFT, Key::ArrowDown);
+    harness.run_steps(3);
+    ask(&mut harness, Command::Trash);
+    fs::remove_file(disk.root.join("note"))?;
+    click(&mut harness, "Move to Trash");
+    assert!(disk.root.join("films").exists());
+    assert!(says(&harness, "None of the 2 items was moved"));
+    Ok(())
+}
+
+#[test]
+fn what_moved_before_macos_refused_is_off_the_map() -> TestResult {
+    let disk = disk()?;
+    let mut harness = open(&disk, |path| match path.ends_with("note") {
+        true => Err(io::Error::other("not allowed")),
+        false => trash(path),
+    });
+    add(&mut harness, "films, ", Modifiers::NONE);
+    add(&mut harness, "note, ", SHIFT);
+    ask(&mut harness, Command::Trash);
+    click(&mut harness, "Move to Trash");
+    assert!(says(&harness, "to the Trash: not allowed"));
+    assert!(!says(&harness, "films, "));
+    assert!(says(&harness, "note, "));
+    Ok(())
+}
+
+#[test]
+fn the_menu_keeps_several_selected_unless_it_is_for_another() -> TestResult {
+    let disk = disk()?;
+    fs::write(disk.root.join("other"), vec![1; 100_000])?;
+    let mut harness = open(&disk, trash);
+    add(&mut harness, "films, ", Modifiers::NONE);
+    add(&mut harness, "note, ", Modifiers::COMMAND);
+    harness.get_by_label_contains("note, ").click_secondary();
+    harness.run_steps(3);
+    assert!(says(&harness, "Copy 2 Paths"));
+    click(&mut harness, "Move 2 Items to Trash…");
+    assert!(says(&harness, "Move 2 items to the Trash?"));
+    click(&mut harness, "Cancel");
+    harness.get_by_label_contains("other, ").click_secondary();
+    harness.run_steps(3);
+    assert!(!says(&harness, "selected"));
+    click(&mut harness, "Move to Trash…");
+    assert!(says(&harness, "Move “other” to the Trash?"));
+    Ok(())
+}
+
+#[test]
+fn a_run_shrinks_and_grows_from_where_it_started() -> TestResult {
+    let disk = disk()?;
+    fs::write(disk.root.join("other"), vec![1; 100_000])?;
+    let mut harness = open(&disk, trash);
+    ask(&mut harness, Command::SelectNext);
+    for (command, says_it) in [
+        (Command::AddNext, "2 selected"),
+        (Command::AddNext, "3 selected"),
+        (Command::AddPrevious, "2 selected"),
+    ] {
+        ask(&mut harness, command);
+        assert!(says(&harness, says_it), "{says_it}");
+    }
+    ask(&mut harness, Command::SelectNext);
+    assert!(!says(&harness, "selected"));
     Ok(())
 }

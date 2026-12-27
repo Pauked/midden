@@ -100,6 +100,10 @@ impl Disk for FilmDisk {
         DemoDisk.space(root)
     }
 
+    fn apps_for(&self, file: &Path) -> Vec<PathBuf> {
+        DemoDisk.apps_for(file)
+    }
+
     fn now(&self) -> SystemTime {
         DemoDisk.now()
     }

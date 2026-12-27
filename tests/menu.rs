@@ -1,29 +1,18 @@
 //! What the menus can ask for, and when.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use eframe::egui::vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use midden::app::{App, Mac};
-use midden::cache::Cache;
-use midden::disk::MacDisk;
 use midden::keys::Command;
 use midden::session::Session;
-use midden::settings::Store;
 use midden::tree::Tree;
 
 fn window(tree: Option<Tree>) -> Harness<'static, App> {
     let mut app = App::new(Mac {
-        home: PathBuf::from("/Users/sam"),
-        store: Store::default(),
-        scans: Cache::default(),
-        disk: &MacDisk,
-        drives: Vec::new,
-        choose_folder: || None,
-        reveal: |_| Ok(()),
-        trash: |_| Ok(()),
-        log: None,
+        ..Mac::inert("/Users/sam")
     });
     if let Some(tree) = tree {
         app.show(Session::showing(tree));

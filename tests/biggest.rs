@@ -8,10 +8,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use midden::app::{App, Mac};
 use midden::biggest;
-use midden::cache::Cache;
-use midden::disk::MacDisk;
 use midden::session::Session;
-use midden::settings::Store;
 use midden::tree::{NodeId, Tree};
 
 /// `/disk` holds `films/old/reel`, `films/clip` and `song`.
@@ -32,15 +29,7 @@ fn names(tree: &Tree, files: &[NodeId]) -> Vec<String> {
 
 fn window() -> Harness<'static, App> {
     let mut app = App::new(Mac {
-        home: PathBuf::from("/Users/sam"),
-        store: Store::default(),
-        scans: Cache::default(),
-        disk: &MacDisk,
-        drives: Vec::new,
-        choose_folder: || None,
-        reveal: |_| Ok(()),
-        trash: |_| Ok(()),
-        log: None,
+        ..Mac::inert("/Users/sam")
     });
     app.show(Session::showing(disk()));
     let mut harness = Harness::builder()

@@ -7,10 +7,7 @@ use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use midden::app::{App, Mac};
-use midden::cache::Cache;
-use midden::disk::MacDisk;
 use midden::session::Session;
-use midden::settings::Store;
 use midden::tree::{SharedTree, Tree};
 use midden::volumes::Drive;
 
@@ -33,10 +30,6 @@ fn harness() -> Harness<'static, App> {
 /// A made-up Mac with one drive plugged in.
 fn mac(home: &Path) -> Mac {
     Mac {
-        home: home.to_owned(),
-        store: Store::default(),
-        scans: Cache::default(),
-        disk: &MacDisk,
         drives: || {
             vec![Drive {
                 name: "Photos".to_owned(),
@@ -45,10 +38,7 @@ fn mac(home: &Path) -> Mac {
                 free: 1_000_000_000,
             }]
         },
-        choose_folder: || None,
-        reveal: |_| Ok(()),
-        trash: |_| Ok(()),
-        log: None,
+        ..Mac::inert(home)
     }
 }
 

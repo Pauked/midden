@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::apps;
 use crate::bulk::Folder;
 use crate::scan::{self, ScanError};
 use crate::tree::SharedTree;
@@ -33,6 +34,8 @@ pub trait Disk: Sync {
     fn is_same_drive(&self, root: &Path, folder: &Path) -> bool;
     /// `None` for a folder that is not a whole drive.
     fn space(&self, root: &Path) -> Option<Space>;
+    /// The apps that can open a file, starting with the usual one.
+    fn apps_for(&self, file: &Path) -> Vec<PathBuf>;
     fn now(&self) -> SystemTime;
 }
 
@@ -82,6 +85,10 @@ impl Disk for MacDisk {
 
     fn space(&self, root: &Path) -> Option<Space> {
         volumes::space(&volumes::drives(), root)
+    }
+
+    fn apps_for(&self, file: &Path) -> Vec<PathBuf> {
+        apps::that_open(file)
     }
 
     fn now(&self) -> SystemTime {

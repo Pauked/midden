@@ -3,7 +3,7 @@
 use eframe::egui::{Id, Modal, Ui};
 
 use crate::colour::ColourBy;
-use crate::settings::Settings;
+use crate::settings::{Appearance, Settings};
 use crate::size;
 
 /// What was picked that is not a setting.
@@ -18,6 +18,13 @@ pub fn draw(ui: &Ui, settings: &mut Settings, scans: (usize, u64)) -> Option<Pic
     let modal = Modal::new(Id::unique("settings")).show(ui.ctx(), |ui| {
         ui.set_width(360.0_f32.min(ui.ctx().content_rect().width() - 40.0));
         ui.heading("Settings");
+        ui.add_space(6.0);
+        ui.strong("Appearance");
+        ui.horizontal(|ui| {
+            for appearance in Appearance::ALL {
+                ui.radio_value(&mut settings.appearance, appearance, appearance.name());
+            }
+        });
         ui.add_space(6.0);
         ui.strong("Colour the map by");
         ui.horizontal(|ui| {

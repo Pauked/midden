@@ -42,19 +42,24 @@ const DRIVE: [&str; 4] = [
     ".fseventsd",
 ];
 
+const MOST_NAMED: usize = 5;
+
 /// Asks before anything is moved.
 pub struct Question {
-    pub path: PathBuf,
+    pub paths: Vec<PathBuf>,
     title: String,
+    /// The largest of them.
+    lines: Vec<String>,
     holds: String,
 }
 
 impl Question {
     #[must_use]
-    pub fn new(tree: &Tree, node: NodeId, scanned: Option<&str>) -> Self {
-        let size = size::format(tree.size(node));
-        let mut holds = if tree.is_folder(node) {
-            format!("{size} in {} files", size::count(tree.files_in(node)))
+    pub fn new(tree: &Tree, nodes: &[NodeId], scanned: Option<&str>) -> Self {
+        let size = size::format(nodes.iter().map(|&node| tree.size(node)).sum());
+        let files: u64 = nodes.iter().map(|&node| tree.files_in(node)).sum();
+        let mut holds = if nodes.iter().any(|&node| tree.is_folder(node)) || nodes.len() > 1 {
+            format!("{size} in {} files", size::count(files))
         } else {
             size
         };
@@ -63,8 +68,9 @@ impl Question {
             holds = format!("{holds}, when scanned {date}");
         }
         Self {
-            path: tree.path(node),
-            title: format!("Move “{}” to the Trash?", tree.name(node).to_string_lossy()),
+            paths: nodes.iter().map(|&node| tree.path(node)).collect(),
+            title: format!("Move {} to the Trash?", name_them(tree, nodes)),
+            lines: name_largest(tree, nodes),
             holds,
         }
     }
@@ -74,7 +80,10 @@ impl Question {
         let modal = Modal::new(Id::unique("trash")).show(ui.ctx(), |ui| {
             ui.set_width(440.0_f32.min(ui.ctx().content_rect().width() - 40.0));
             ui.heading(&self.title);
-            ui.label(self.path.display().to_string());
+            for line in &self.lines {
+                ui.label(line);
+            }
+            ui.add_space(6.0);
             ui.label(&self.holds);
             ui.add_space(6.0);
             ui.weak("The space comes back when you empty the Trash.");
@@ -89,6 +98,28 @@ impl Question {
         let closes = modal.should_close();
         modal.inner.or(closes.then_some(false))
     }
+}
+
+fn name_them(tree: &Tree, nodes: &[NodeId]) -> String {
+    match nodes {
+        &[node] => format!("“{}”", tree.name(node).to_string_lossy()),
+        _ => format!("{} items", size::count(nodes.len() as u64)),
+    }
+}
+
+/// The path of each, up to [`MOST_NAMED`], and how many more there are.
+fn name_largest(tree: &Tree, nodes: &[NodeId]) -> Vec<String> {
+    let path = |&node: &NodeId| tree.path(node).display().to_string();
+    if let [node] = nodes {
+        return vec![path(node)];
+    }
+    let with_size =
+        |node: &NodeId| format!("{}  ·  {}", path(node), size::format(tree.size(*node)));
+    let (named, rest) = nodes.split_at(nodes.len().min(MOST_NAMED));
+    let bytes: u64 = rest.iter().map(|&node| tree.size(node)).sum();
+    let count = size::count(rest.len() as u64);
+    let more = (!rest.is_empty()).then(|| format!("and {count} more  ·  {}", size::format(bytes)));
+    named.iter().map(with_size).chain(more).collect()
 }
 
 /// Why something can't be moved to the Trash, if it can't.

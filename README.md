@@ -26,20 +26,25 @@ Nothing is scanned until you pick it, and it is only ever read.
 | Double-click a folder | Show that folder on its own |
 | Pick **Biggest Files** above the list | See the 100 largest files in the folder on show, at any depth. Double-click one to go to its folder |
 | Click a folder in the path above the map | Go there |
-| Click with two fingers, on an item or a part of the path across the top | Reveal it in the Finder, copy its path or move it to the Trash |
+| Click with two fingers, on an item or a part of the path across the top | Open a file, in its usual app or another, take a Quick Look, reveal it in the Finder, copy its path or move it to the Trash |
 | Swipe right or left with two fingers | Go back or forward |
 
 | Press | To |
 |---|---|
-| `Up`, `Down` | Move through the list |
+| `Up`, `Down` | Move through the list, or the drives and favourites |
+| Arrows, with the list hidden | Go to the next block on the map in that direction |
+| `Tab` | On the start screen, move through every button. `Return` presses the one with a line round it |
+| `Command`-click | Add an item to what is selected, or take it away |
+| `Shift`-click, `Shift-Up`, `Shift-Down` | Select a run of items in the list |
 | `Right`, `Return` or `Command-Down` | Open the selected folder, or the one a big file is in |
 | `Left`, `Escape`, `Delete` or `Command-Up` | Go up a folder |
 | `Shift-Command-Up` | Go to the top of the scan |
 | `Command-[`, `Command-]` | Go back or forward |
 | `Command-R` | Scan again |
 | `Shift-Command-R` | Reveal what is selected in the Finder |
+| `Space` or `Command-Y` | Take a Quick Look at what is selected |
 | `Option-Command-C` | Copy the path of what is selected |
-| `Command-Delete` | Move what is selected to the Trash, after asking |
+| `Command-Delete` | Move everything selected to the Trash, after asking once |
 | `Shift-Command-G` | Go to a folder: type a path or part of a name. `Tab` finishes it, the arrows pick, `Return` goes |
 | `Command-O` or `Shift-Command-C` | Show the drives and favourites |
 | `Shift-Command-O` | Choose a folder |
@@ -70,7 +75,10 @@ and folders midden may not read. Full Disk Access, in System Settings under
 Privacy & Security, lets it read more of them.
 
 Discs and read-only disk images are not in the list of drives, as there is
-nothing to clear on them. Settings are kept in
+nothing to clear on them.
+
+midden is light or dark as the Mac is, unless Settings says otherwise. Settings
+are kept in
 `~/Library/Application Support/midden/settings.toml`.
 
 The latest scan of each of the last ten folders is kept in

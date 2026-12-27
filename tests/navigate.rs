@@ -1,7 +1,7 @@
 //! Getting about with the keyboard and the trackpad.
 
 use std::error::Error;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::thread;
 
 use eframe::egui::accesskit::{Role, Toggled};
@@ -12,8 +12,6 @@ use eframe::egui::{
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use midden::app::{App, Mac};
-use midden::cache::Cache;
-use midden::disk::MacDisk;
 use midden::session::Session;
 use midden::settings::{Settings, Store};
 use midden::tree::Tree;
@@ -23,15 +21,8 @@ const SHIFT_COMMAND: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
 
 fn mac(store: Store) -> Mac {
     Mac {
-        home: PathBuf::from("/Users/sam"),
         store,
-        scans: Cache::default(),
-        disk: &MacDisk,
-        drives: Vec::new,
-        choose_folder: || None,
-        reveal: |_| Ok(()),
-        trash: |_| Ok(()),
-        log: None,
+        ..Mac::inert("/Users/sam")
     }
 }
 
@@ -140,7 +131,8 @@ fn the_arrows_carry_on_from_a_clicked_row_even_with_the_list_hidden() {
     harness.run_steps(3);
     press(&mut harness, Modifiers::COMMAND, Key::L);
     assert!(!harness.state().settings().shows_list);
-    type_keys(&mut harness, &[Key::ArrowDown, Key::Enter]);
+    // It is beside the films on the map, and not below them as in the list.
+    type_keys(&mut harness, &[Key::ArrowDown, Key::ArrowRight, Key::Enter]);
     assert!(is_at(&harness, "/disk/music"));
 }
 

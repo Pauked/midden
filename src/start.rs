@@ -4,11 +4,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{
-    Align2, CentralPanel, Response, RichText, ScrollArea, Sense, TextStyle, Ui, UiBuilder,
-    WidgetInfo, accesskit::Role, pos2, vec2,
+    Align2, CentralPanel, EventFilter, Key, Modifiers, Response, RichText, ScrollArea, Sense,
+    Stroke, StrokeKind, TextStyle, Ui, UiBuilder, WidgetInfo, accesskit::Role, pos2, vec2,
 };
 
 use crate::goto::{GoTo, Known, shorten};
+use crate::icon::{self, Icon};
 use crate::settings::Settings;
 use crate::size;
 use crate::volumes::{Drive, is_connected};
@@ -61,22 +62,31 @@ impl Start<'_> {
         let mut choice = go_to.draw(ui, &self.known).map(Choice::Open);
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            if ui.button("Choose Folder…").clicked() {
+            let button = |ui: &mut Ui, label| {
+                let button = ui.button(label);
+                outlined(ui, button).clicked()
+            };
+            if button(ui, "Choose Folder…") {
                 choice = Some(Choice::ChooseFolder);
             }
-            if self.known.scan.is_some() && ui.button("Back to Map").clicked() {
+            if self.known.scan.is_some() && button(ui, "Back to Map") {
                 choice = Some(Choice::Back);
             }
-            if ui.button("About").clicked() {
+            if button(ui, "About") {
                 choice = Some(Choice::About);
             }
         });
 
+        // What the arrows move between.
+        let mut rows = Vec::new();
         title(ui, "Drives");
         for drive in self.drives {
-            if draw_drive(ui, drive, self.scanned(&drive.path)).clicked() {
+            let row = draw_drive(ui, drive, self.scanned(&drive.path));
+            let row = outlined(ui, row);
+            if row.clicked() {
                 choice = Some(Choice::Open(drive.path.clone()));
             }
+            rows.push(row);
         }
 
         title(ui, "Favourites");
@@ -88,14 +98,20 @@ impl Start<'_> {
             ui.horizontal(|ui| {
                 let label = shorten(path, self.known.home);
                 let is_there = is_connected(path, self.drives);
+                let (star, _) =
+                    ui.allocate_exact_size(vec2(icon::SIZE, icon::SIZE), Sense::hover());
+                Icon::FilledStar.paint(ui.painter(), star, ui.visuals().text_color());
                 let open = ui.add_enabled(is_there, eframe::egui::Button::new(label));
-                if open
-                    .on_disabled_hover_text("Its drive isn't connected")
-                    .clicked()
-                {
+                let open = open.on_disabled_hover_text("Its drive isn't connected");
+                let open = outlined(ui, open);
+                if open.clicked() {
                     choice = Some(Choice::Open(path.clone()));
                 }
-                if ui.small_button("Remove").clicked() {
+                if is_there {
+                    rows.push(open);
+                }
+                let remove = ui.small_button("Remove");
+                if outlined(ui, remove).clicked() {
                     removed = Some(path.clone());
                 }
                 ui.weak(self.scanned(path));
@@ -104,11 +120,51 @@ impl Start<'_> {
         if let Some(path) = removed {
             settings.toggle_favourite(&path);
         }
+        move_with_arrows(ui, &rows, go_to);
         choice
     }
 
     fn scanned(&self, path: &Path) -> &str {
         self.scanned.get(path).map_or("", String::as_str)
+    }
+}
+
+/// Draws a line round a button that Return would press.
+fn outlined(ui: &Ui, button: Response) -> Response {
+    if button.has_focus() {
+        let stroke = Stroke::new(2.0, ui.visuals().strong_text_color());
+        ui.painter()
+            .rect_stroke(button.rect, 4.0, stroke, StrokeKind::Outside);
+    }
+    button
+}
+
+/// Up and Down go through the drives and favourites, and between them and an
+/// empty box.
+fn move_with_arrows(ui: &Ui, rows: &[Response], go_to: &mut GoTo) {
+    let on = rows.iter().position(Response::has_focus);
+    if on.is_none() && !go_to.is_idle(ui) {
+        return;
+    }
+    if let Some(row) = on.and_then(|index| rows.get(index)) {
+        // Or egui would move as well, to whatever is nearest.
+        let arrows = EventFilter {
+            vertical_arrows: true,
+            ..EventFilter::default()
+        };
+        ui.memory_mut(|memory| memory.set_focus_lock_filter(row.id, arrows));
+    }
+    let pressed = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
+    let next = match (on, pressed(Key::ArrowUp), pressed(Key::ArrowDown)) {
+        (None, _, true) => Some(0),
+        (Some(index), _, true) => Some(index + 1),
+        (Some(0), true, _) => return go_to.take_focus(),
+        (Some(index), true, _) => Some(index - 1),
+        _ => None,
+    };
+    if let Some(row) = next.and_then(|index| rows.get(index)) {
+        row.request_focus();
+        row.scroll_to_me(None);
     }
 }
 

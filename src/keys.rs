@@ -6,6 +6,10 @@ use eframe::egui::{Key, KeyboardShortcut, Modifiers, Ui};
 pub enum Command {
     SelectNext,
     SelectPrevious,
+    AddNext,
+    AddPrevious,
+    Left,
+    Right,
     OpenSelected,
     Up,
     Top,
@@ -21,6 +25,9 @@ pub enum Command {
     ToggleWholeDisk,
     NextColours,
     CopyPath,
+    OpenFile,
+    OpenFileWith,
+    QuickLook,
     Trash,
     Settings,
     ToggleFavourite,
@@ -43,6 +50,8 @@ impl Command {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Listen {
     All,
+    /// A button has been reached with Tab, so Return and Space press it.
+    WithArrows,
     /// Plain keys belong to something else, such as a text box.
     WithCommand,
     /// Something is in front of everything else.
@@ -56,6 +65,7 @@ struct Binding {
 }
 
 const NONE: Modifiers = Modifiers::NONE;
+const SHIFT: Modifiers = Modifiers::SHIFT;
 const COMMAND: Modifiers = Modifiers::COMMAND;
 const SHIFT_COMMAND: Modifiers = COMMAND.plus(Modifiers::SHIFT);
 const OPTION_COMMAND: Modifiers = COMMAND.plus(Modifiers::ALT);
@@ -78,18 +88,33 @@ const BINDINGS: &[Binding] = &[
         does: "Select the previous item",
     },
     Binding {
+        command: Command::AddNext,
+        keys: &[key(SHIFT, Key::ArrowDown)],
+        does: "Select the next item as well",
+    },
+    Binding {
+        command: Command::AddPrevious,
+        keys: &[key(SHIFT, Key::ArrowUp)],
+        does: "Select the previous item as well",
+    },
+    Binding {
+        command: Command::Right,
+        keys: &[key(NONE, Key::ArrowRight)],
+        does: "Open the selected folder. With no list, the arrows move on the map",
+    },
+    Binding {
+        command: Command::Left,
+        keys: &[key(NONE, Key::ArrowLeft)],
+        does: "Go up a folder",
+    },
+    Binding {
         command: Command::OpenSelected,
-        keys: &[
-            key(NONE, Key::ArrowRight),
-            key(NONE, Key::Enter),
-            key(COMMAND, Key::ArrowDown),
-        ],
+        keys: &[key(NONE, Key::Enter), key(COMMAND, Key::ArrowDown)],
         does: "Open the selected folder, or the one a big file is in",
     },
     Binding {
         command: Command::Up,
         keys: &[
-            key(NONE, Key::ArrowLeft),
             key(NONE, Key::Escape),
             key(NONE, Key::Backspace),
             key(COMMAND, Key::ArrowUp),
@@ -120,6 +145,11 @@ const BINDINGS: &[Binding] = &[
         command: Command::Reveal,
         keys: &[key(SHIFT_COMMAND, Key::R)],
         does: "Show it in the Finder",
+    },
+    Binding {
+        command: Command::QuickLook,
+        keys: &[key(NONE, Key::Space), key(COMMAND, Key::Y)],
+        does: "Look at it without opening it",
     },
     Binding {
         command: Command::CopyPath,
@@ -222,6 +252,7 @@ pub fn pressed(ui: &Ui, listen: Listen) -> Option<Command> {
         .chain(favourites)
         .filter(|(keys, command)| match listen {
             Listen::All => true,
+            Listen::WithArrows => keys.modifiers.command || is_arrow(keys.logical_key),
             Listen::WithCommand => keys.modifiers.command,
             Listen::ForWindow => command.is_for_window(),
         })
@@ -233,6 +264,13 @@ pub fn pressed(ui: &Ui, listen: Listen) -> Option<Command> {
         all.find(|(keys, _)| input.consume_shortcut(keys))
             .map(|&(_, command)| command)
     })
+}
+
+fn is_arrow(key: Key) -> bool {
+    matches!(
+        key,
+        Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight
+    )
 }
 
 /// The keys and what they do, for reading.

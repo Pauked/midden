@@ -288,6 +288,16 @@ impl Tree {
             .find(|&node| self.parent(node) == Some(folder))
     }
 
+    /// Their paths, one to a line.
+    #[must_use]
+    pub fn paths_as_text(&self, nodes: &[NodeId]) -> String {
+        let paths: Vec<String> = nodes
+            .iter()
+            .map(|&node| self.path(node).display().to_string())
+            .collect();
+        paths.join("\n")
+    }
+
     /// How many folders deep a node is; the root is 0.
     #[must_use]
     pub fn depth(&self, id: NodeId) -> usize {

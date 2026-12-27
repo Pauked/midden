@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.0.14
+
+### Added
+
+- **Open** and **Open With** for a file, in its menu and the File menu. Open With lists the apps the Mac offers, the usual one first, and **Other…** picks any app
+- **Quick Look** at what is selected, with `Space` or `Command-Y`
+- The start screen works from the keyboard. `Down` goes from the empty box to the drives and favourites, `Tab` to every button, and `Return` opens the one with a line round it
+- A star beside each favourite there
+- midden's icon in the About window
+- Several items can be selected at once, to move to the Trash together or copy their paths. `Command`-click adds one or takes it away, in the list or on the map. `Shift`-click, or `Shift` with `Up` and `Down`, selects a run in the list. The bottom line says how many there are and their size. There is one question, naming the largest, and if any of them can't be moved then none is
+- With the list hidden, the arrow keys go from block to block on the map. `Return` opens a folder and `Escape` goes up
+- How much of a drive is free, across the top at every level
+- **Appearance**, in Settings: light, dark or the same as the Mac, which it was already
+
+### Fixed
+
+- After `Tab` on the map, the arrow keys went from button to button and not through the files
+- After moving with the keyboard, the bottom line is about what is selected, and not what the pointer was left on
+
 ## 0.0.13
 
 ### Added

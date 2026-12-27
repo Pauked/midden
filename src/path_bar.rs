@@ -6,7 +6,7 @@ use eframe::egui::{Align, Button, Layout, Response, RichText, ScrollArea, Ui};
 use crate::item_menu;
 use crate::size;
 use crate::tree::{NodeId, Tree};
-use crate::window::Wish;
+use crate::window::{News, Wish};
 
 /// The same whatever is in it, so the map stays put.
 const HEIGHT: f32 = 24.0;
@@ -20,16 +20,23 @@ pub struct Picked {
     pub wish: Option<Wish>,
 }
 
-/// `name` is what was scanned and `scanned` is when.
-pub fn draw(ui: &mut Ui, tree: &Tree, folder: NodeId, name: &str, scanned: &str) -> Picked {
+pub fn draw(ui: &mut Ui, tree: &Tree, folder: NodeId, news: &News) -> Picked {
     ui.allocate_ui_with_layout(
         [ui.available_width(), HEIGHT].into(),
         Layout::right_to_left(Align::Center),
         |ui| {
             ui.set_height(HEIGHT);
-            ui.weak(scanned);
+            ui.weak(&news.scanned);
+            if let Some(space) = news.space {
+                ui.add_space(8.0);
+                ui.label(format!(
+                    "{} free of {}",
+                    size::format(space.free),
+                    size::format(space.total)
+                ));
+            }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                parts(ui, tree, folder, name)
+                parts(ui, tree, folder, news)
             })
             .inner
         },
@@ -37,12 +44,12 @@ pub fn draw(ui: &mut Ui, tree: &Tree, folder: NodeId, name: &str, scanned: &str)
     .inner
 }
 
-fn parts(ui: &mut Ui, tree: &Tree, folder: NodeId, name: &str) -> Picked {
+fn parts(ui: &mut Ui, tree: &Tree, folder: NodeId, news: &News) -> Picked {
     let root = tree.root();
-    let heading = ui.add(Button::new(RichText::new(name).heading().strong()).frame(false));
+    let heading = ui.add(Button::new(RichText::new(&news.name).heading().strong()).frame(false));
     let heading = heading.on_hover_text(tree.path(root).display().to_string());
     let mut picked = Picked::default();
-    picked.note(&heading, tree, root);
+    picked.note(&heading, tree, root, news);
 
     let mut below: Vec<NodeId> = std::iter::successors(Some(folder), |&node| tree.parent(node))
         .filter(|&node| node != root)
@@ -57,7 +64,7 @@ fn parts(ui: &mut Ui, tree: &Tree, folder: NodeId, name: &str) -> Picked {
             let text = RichText::new(name);
             let text = if node == folder { text.strong() } else { text };
             let part = ui.add(Button::new(text).frame(false));
-            picked.note(&part, tree, node);
+            picked.note(&part, tree, node, news);
         }
         ui.label(format!("·  {}", size::format(tree.size(folder))));
     });
@@ -65,11 +72,11 @@ fn parts(ui: &mut Ui, tree: &Tree, folder: NodeId, name: &str) -> Picked {
 }
 
 impl Picked {
-    fn note(&mut self, part: &Response, tree: &Tree, node: NodeId) {
+    fn note(&mut self, part: &Response, tree: &Tree, node: NodeId, news: &News) {
         if part.clicked() {
             self.folder = Some(node);
         }
-        if let Some(wish) = item_menu::show(part, || tree.path(node)) {
+        if let Some(wish) = item_menu::show(part, tree, &[node], news.disk) {
             self.wish = Some(wish);
         }
     }

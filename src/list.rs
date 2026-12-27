@@ -1,22 +1,24 @@
 //! What is in the folder on show, as a list beside the map. It names even the
 //! files the map has no room for.
 
+use std::collections::HashSet;
 use std::time::SystemTime;
 
 use eframe::egui::{
-    Align2, Color32, FontId, Id, Rect, ScrollArea, Sense, Shape, TextStyle, TextWrapMode, Ui,
-    WidgetInfo, WidgetText, accesskit::Role, pos2, vec2,
+    Align2, Color32, FontId, Id, Rect, Response, ScrollArea, Sense, Shape, TextStyle, TextWrapMode,
+    Ui, WidgetInfo, WidgetText, accesskit::Role, pos2, vec2,
 };
 
 use crate::biggest;
 use crate::colour;
 use crate::details;
+use crate::disk::Disk;
 use crate::item_menu;
 use crate::settings::{Listed, Settings};
 use crate::size;
 use crate::tree::{NodeId, Tree};
 use crate::view::View;
-use crate::window::{REDRAW_EVERY, Wish};
+use crate::window::{News, REDRAW_EVERY, Wish};
 
 const ROW_HEIGHT: f32 = 20.0;
 /// With a second line, for the folder a file is in.
@@ -49,11 +51,41 @@ struct Order {
     time: f64,
 }
 
+/// How an item was clicked.
+#[derive(Clone, Copy)]
+pub enum Click {
+    Plain,
+    /// With Command, to add it to what is selected or take it away.
+    Toggle,
+    /// With Shift, to select everything up to it.
+    Run,
+    /// With two fingers, for its menu.
+    Menu,
+}
+
+impl Click {
+    #[must_use]
+    pub fn of(response: &Response) -> Option<Self> {
+        let held = response.ctx.input(|input| input.modifiers);
+        if response.secondary_clicked() {
+            Some(Self::Menu)
+        } else if !response.clicked() {
+            None
+        } else if held.command {
+            Some(Self::Toggle)
+        } else if held.shift {
+            Some(Self::Run)
+        } else {
+            Some(Self::Plain)
+        }
+    }
+}
+
 /// What the pointer is doing in the list.
 #[derive(Default)]
 pub struct Pointer {
     pub on: Option<NodeId>,
-    pub clicked: bool,
+    pub click: Option<Click>,
     pub double_clicked: bool,
     /// What was picked from an item's menu.
     pub wish: Option<Wish>,
@@ -77,6 +109,24 @@ impl List {
         items.get(next).copied()
     }
 
+    /// Selects everything from where the last run started to `last`.
+    pub fn select_run(&self, tree: &Tree, view: &mut View, listed: Listed, last: NodeId) {
+        // As it was last drawn, so that it can't have changed under the pointer.
+
+        let items = self.order.as_ref().map_or(&[][..], |order| &order.items);
+        let find = |node: NodeId| items.iter().position(|&item| item == node);
+        let start = view.selection.start();
+        let start = start.and_then(|node| listed_as(tree, view.folder(), listed, node));
+        let ends = start.and_then(|start| Some((start, find(start)?, find(last)?)));
+        match ends {
+            Some((start, from, to)) => {
+                let run = &items[from.min(to)..=from.max(to)];
+                view.selection.run(start, run, last);
+            }
+            None => view.select(Some(last)),
+        }
+    }
+
     /// Sorts again when next drawn.
     pub fn refresh(&mut self) {
         self.order = None;
@@ -88,12 +138,21 @@ impl List {
         tree: &Tree,
         of: Of<'_>,
         settings: &Settings,
-        now: SystemTime,
+        news: &News,
     ) -> Pointer {
         let folder = of.view.folder();
         self.put_in_order(ui, tree, of);
         let items = self.order.as_ref().map_or(&[][..], |order| &order.items);
         let marked = marked(tree, of.view, of.listed);
+        let selection = &of.view.selection;
+        let all_marked: HashSet<NodeId> = selection
+            .iter()
+            .filter_map(|node| listed_as(tree, folder, of.listed, node))
+            .collect();
+        let several = match selection.is_several() {
+            true => selection.outermost(tree),
+            false => Vec::new(),
+        };
         let row_height = match of.listed {
             Listed::Folder => ROW_HEIGHT,
             Listed::Biggest => TALL_ROW_HEIGHT,
@@ -128,9 +187,11 @@ impl List {
                         rect: row(index),
                         bar: colour::of(tree, item, depth, settings.colour_by),
                         share,
-                        is_marked: Some(item) == marked,
+                        disk: news.disk,
+                        is_marked: all_marked.contains(&item),
+                        several: selection.contains(item).then_some(&*several),
                         place: (of.listed == Listed::Biggest).then(|| place(tree, folder, item)),
-                        details: settings.shows_details.then_some(now),
+                        details: settings.shows_details.then_some(news.now),
                     };
                     draw_row(ui, tree, item, &look, &mut pointer);
                 }
@@ -166,10 +227,14 @@ impl List {
 
 /// The listed item that is selected, or holds what is.
 pub fn marked(tree: &Tree, view: &View, listed: Listed) -> Option<NodeId> {
-    let selected = view.selected()?;
+    listed_as(tree, view.folder(), listed, view.selected()?)
+}
+
+/// The listed item that is `node`, or holds it.
+fn listed_as(tree: &Tree, folder: NodeId, listed: Listed, node: NodeId) -> Option<NodeId> {
     match listed {
-        Listed::Folder => tree.item_holding(view.folder(), selected),
-        Listed::Biggest => Some(selected),
+        Listed::Folder => tree.item_holding(folder, node),
+        Listed::Biggest => Some(node),
     }
 }
 
@@ -180,19 +245,22 @@ fn place(tree: &Tree, folder: NodeId, file: NodeId) -> String {
     below.display().to_string()
 }
 
-struct Look {
+struct Look<'a> {
     rect: Rect,
+    /// Everything selected, if this is part of it.
+    several: Option<&'a [NodeId]>,
     bar: Color32,
     /// How much of the folder this item is, from 0 to 1.
     share: f32,
     is_marked: bool,
     /// The folder it is in, on a second line.
     place: Option<String>,
+    disk: &'static dyn Disk,
     /// The date to go by, if there is more to say about it.
     details: Option<SystemTime>,
 }
 
-fn draw_row(ui: &Ui, tree: &Tree, item: NodeId, look: &Look, pointer: &mut Pointer) {
+fn draw_row(ui: &Ui, tree: &Tree, item: NodeId, look: &Look<'_>, pointer: &mut Pointer) {
     let rect = look.rect;
     let response = ui.interact(rect, Id::unique(("row", item)), Sense::click());
     let name = tree.name(item).to_string_lossy();
@@ -210,14 +278,17 @@ fn draw_row(ui: &Ui, tree: &Tree, item: NodeId, look: &Look, pointer: &mut Point
     });
     if response.hovered() {
         pointer.on = Some(item);
-        pointer.clicked = response.clicked() || response.secondary_clicked();
-        pointer.double_clicked = response.double_clicked();
+        pointer.click = Click::of(&response);
+        let is_plain = matches!(pointer.click, Some(Click::Plain));
+        pointer.double_clicked = is_plain && response.double_clicked();
     }
 
     if let Some(now) = look.details {
         details::show(&response, tree, item, now);
     }
-    if let Some(wish) = item_menu::show(&response, || tree.path(item)) {
+    let nodes = look.several.filter(|several| !several.is_empty());
+    let nodes = nodes.unwrap_or(std::slice::from_ref(&item));
+    if let Some(wish) = item_menu::show(&response, tree, nodes, look.disk) {
         pointer.wish = Some(wish);
     }
 

@@ -62,6 +62,9 @@ pub fn mac(folder: &Path) -> Result<Mac, DemoError> {
         // Gone from the map until the next scan, like the rest of the pretence.
         trash: |_| Ok(()),
         log: None,
+        open: |_, _| Err(io::Error::other("the demo never opens anything")),
+        choose_app: || None,
+        quick_look: |_| Err(io::Error::other("the demo has nothing to look at")),
         reveal: |_| Err(io::Error::other("the demo never opens the Finder")),
     })
 }
@@ -155,6 +158,12 @@ impl Disk for DemoDisk {
 
     fn space(&self, root: &Path) -> Option<Space> {
         volumes::space(&drives(), root)
+    }
+
+    fn apps_for(&self, _file: &Path) -> Vec<PathBuf> {
+        let apps = ["Orchestra", "Cartographer", "Darkroom"];
+        apps.map(|name| format!("/Applications/{name}.app").into())
+            .to_vec()
     }
 
     fn now(&self) -> SystemTime {

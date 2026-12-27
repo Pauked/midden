@@ -2,6 +2,8 @@
 
 mod about;
 pub mod app;
+pub mod app_icon;
+pub mod apps;
 pub mod biggest;
 mod bulk;
 pub mod cache;
@@ -19,11 +21,13 @@ pub mod layout;
 mod list;
 pub mod log;
 mod map;
+pub mod neighbour;
 mod options;
 mod path_bar;
 pub mod query;
 mod rest;
 pub mod scan;
+pub mod selection;
 pub mod session;
 pub mod settings;
 pub mod size;

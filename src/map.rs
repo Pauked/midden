@@ -6,6 +6,7 @@ use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, StrokeKind, pos
 use crate::colour::{self, ColourBy};
 use crate::layout::{self, Block, Content, RestKind};
 use crate::rest;
+use crate::selection::Selection;
 use crate::size;
 use crate::tree::{NodeId, Tree};
 
@@ -55,7 +56,7 @@ pub fn paint(
     screen: &Screen,
     tree: &Tree,
     blocks: &[Block],
-    selected: Option<NodeId>,
+    selection: &Selection,
     by: ColourBy,
 ) {
     let line = screen.pixels_per_point.round().max(1.0) / screen.pixels_per_point;
@@ -72,7 +73,7 @@ pub fn paint(
                 (colour::of(tree, node, block.depth, by), Color32::BLACK)
             }
         };
-        let is_selected = node.is_some() && node == selected;
+        let is_selected = node.is_some_and(|node| selection.contains(node));
         let rect = screen.rect(block.rect);
         // One line wider than the block, so neighbours share their outline.
         painter.rect_filled(
@@ -81,6 +82,11 @@ pub fn paint(
             Color32::BLACK,
         );
         if is_selected {
+            if selection.is_several() {
+                // Or neighbours would look like one block.
+                let inside = Rect::from_min_max(rect.min + vec2(line, line), rect.max);
+                painter.rect_stroke(inside, 0.0, (line, Color32::GRAY), StrokeKind::Inside);
+            }
             paint_label(painter, rect, tree, block, Color32::WHITE);
             continue;
         }

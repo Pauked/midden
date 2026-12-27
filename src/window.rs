@@ -4,16 +4,17 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Ui};
+use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Ui, Vec2};
 
 use crate::colour::{self, ColourBy};
 use crate::details;
-use crate::disk::Space;
+use crate::disk::{Disk, Space};
 use crate::item_menu;
 use crate::keys::Command;
 use crate::layout::{self, Block, Content, Rect, Rest, Style};
-use crate::list::{self, List, Pointer};
+use crate::list::{self, Click, List, Pointer};
 use crate::map::{self, Screen};
+use crate::neighbour::{self, Direction};
 use crate::path_bar;
 use crate::rest;
 use crate::settings::{Listed, Settings};
@@ -36,13 +37,20 @@ pub enum Wish {
     Refresh,
     Settings,
     Reveal(PathBuf),
-    AskToTrash(PathBuf),
+    Open(PathBuf),
+    /// The file, and the app.
+    OpenWith(PathBuf, PathBuf),
+    /// With an app still to be chosen.
+    OpenWithOther(PathBuf),
+    QuickLook(PathBuf),
+    AskToTrash(Vec<PathBuf>),
     /// It has been agreed to.
-    Trash(PathBuf),
+    Trash(Vec<PathBuf>),
 }
 
 /// What to say besides what is on the map.
 pub struct News {
+    pub disk: &'static dyn Disk,
     /// How full the drive is, if a whole one was scanned.
     pub space: Option<Space>,
     /// Bytes moved to the Trash since the scan.
@@ -66,6 +74,9 @@ pub struct Window {
     list: List,
     hovered: Option<NodeId>,
     hovered_rest: Option<Rest>,
+    /// Whether the selection was last moved with the keyboard, so that the
+    /// bottom line is about that and not what the pointer was left on.
+    is_by_keys: bool,
 }
 
 /// The blocks for one folder at one window size, kept until either changes or,
@@ -89,6 +100,7 @@ impl Window {
             list: List::default(),
             hovered: None,
             hovered_rest: None,
+            is_by_keys: false,
         }
     }
 
@@ -130,15 +142,26 @@ impl Window {
         command: Command,
         settings: &mut Settings,
     ) -> bool {
+        if !settings.shows_list
+            && let Some(direction) = direction(command)
+        {
+            self.step_on_map(tree, direction);
+            self.is_by_keys = true;
+            return true;
+        }
         match command {
+            // It would add things that can't be seen.
+            Command::AddNext | Command::AddPrevious if !settings.shows_list => {}
             Command::SelectNext => self.step(ui, tree, settings.listed, 1),
             Command::SelectPrevious => self.step(ui, tree, settings.listed, -1),
-            Command::OpenSelected => {
+            Command::AddNext => self.step_run(ui, tree, settings.listed, 1),
+            Command::AddPrevious => self.step_run(ui, tree, settings.listed, -1),
+            Command::OpenSelected | Command::Right => {
                 if let Some(node) = list::marked(tree, &self.view, settings.listed) {
                     self.view.open(tree, node);
                 }
             }
-            Command::Up => self.view.zoom_out(tree),
+            Command::Up | Command::Left => self.view.zoom_out(tree),
             Command::Top => self.view.zoom_full(tree),
             Command::Back if !self.view.back(tree) => return false,
             Command::Forward => self.view.forward(tree),
@@ -149,8 +172,7 @@ impl Window {
             }
             Command::NextColours => settings.colour_by = settings.colour_by.next(),
             Command::CopyPath => {
-                let path = tree.path(self.target());
-                ui.ctx().copy_text(path.display().to_string());
+                ui.ctx().copy_text(tree.paths_as_text(&self.targets(tree)));
             }
             Command::ToggleFavourite => {
                 settings.toggle_favourite(&tree.path(self.view.folder()));
@@ -158,6 +180,7 @@ impl Window {
             _ => {}
         }
         self.list.reveal_selected();
+        self.is_by_keys = true;
         true
     }
 
@@ -166,19 +189,53 @@ impl Window {
         self.view.selected().unwrap_or(self.view.folder())
     }
 
+    /// Everything selected, or else the folder on show. Nothing that is inside
+    /// something else selected.
+    pub fn targets(&self, tree: &Tree) -> Vec<NodeId> {
+        let nodes = self.view.selection.outermost(tree);
+        match nodes.is_empty() {
+            true => vec![self.view.folder()],
+            false => nodes,
+        }
+    }
+
     /// Whether the map shows everything that was scanned.
     pub fn is_at_top(&self, tree: &Tree) -> bool {
         self.view.folder() == tree.root()
     }
 
+    fn step_on_map(&mut self, tree: &Tree, direction: Direction) {
+        let folder = self.view.folder();
+        let laid_out = self.laid_out.as_ref();
+        // Another folder's blocks are there until this one is drawn.
+        let Some(laid_out) = laid_out.filter(|laid_out| laid_out.folder == folder) else {
+            return;
+        };
+        let from = self.view.selected();
+        let next = neighbour::of(tree, &laid_out.blocks, folder, from, direction);
+        if next.is_some() {
+            self.view.select(next);
+        }
+    }
+
     fn step(&mut self, ui: &Ui, tree: &Tree, listed: Listed, steps: isize) {
+        let next = self.after(ui, tree, listed, steps);
+        self.view.select(next);
+    }
+
+    fn step_run(&mut self, ui: &Ui, tree: &Tree, listed: Listed, steps: isize) {
+        if let Some(next) = self.after(ui, tree, listed, steps) {
+            self.list.select_run(tree, &mut self.view, listed, next);
+        }
+    }
+
+    fn after(&mut self, ui: &Ui, tree: &Tree, listed: Listed, steps: isize) -> Option<NodeId> {
         let of = list::Of {
             view: &self.view,
             listed,
             is_scanning: self.is_scanning,
         };
-        let next = self.list.step(ui, tree, of, steps);
-        self.view.select(next);
+        self.list.step(ui, tree, of, steps)
     }
 
     pub fn draw(
@@ -188,6 +245,9 @@ impl Window {
         settings: &mut Settings,
         news: &News,
     ) -> Option<Wish> {
+        if ui.input(|input| input.pointer.delta() != Vec2::ZERO) {
+            self.is_by_keys = false;
+        }
         let has_free_space = news.space.is_some() && self.is_at_top(tree);
         let mut wish = egui::Panel::top("buttons")
             .show(ui, |ui| {
@@ -195,9 +255,7 @@ impl Window {
             })
             .inner;
         let folder = self.view.folder();
-        let path = egui::Panel::top("path").show(ui, |ui| {
-            path_bar::draw(ui, tree, folder, &news.name, &news.scanned)
-        });
+        let path = egui::Panel::top("path").show(ui, |ui| path_bar::draw(ui, tree, folder, news));
         if let Some(folder) = path.inner.folder {
             self.view.show(tree, folder);
         }
@@ -209,7 +267,7 @@ impl Window {
         }
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui, tree, news));
         legend(ui, settings.colour_by);
-        let in_list = self.list(ui, tree, settings, news.now);
+        let in_list = self.list(ui, tree, settings, news);
         let rests = match news.space {
             Some(space) if settings.shows_whole_disk && self.is_at_top(tree) => {
                 rest::of_drive(tree, space, self.is_scanning, news.trashed)
@@ -224,11 +282,12 @@ impl Window {
                     rests: &rests,
                     settings,
                     now: news.now,
+                    disk: news.disk,
                 };
                 self.map(ui, tree, &look)
             });
-        if in_list.clicked {
-            self.view.select(in_list.on);
+        if let (Some(click), Some(node)) = (in_list.click, in_list.on) {
+            self.click_row(tree, settings.listed, click, node);
         }
         if in_list.double_clicked
             && let Some(node) = in_list.on
@@ -236,6 +295,27 @@ impl Window {
             self.view.open(tree, node);
         }
         wish.or(in_list.wish).or(on_map.inner)
+    }
+
+    fn click_row(&mut self, tree: &Tree, listed: Listed, click: Click, node: NodeId) {
+        match click {
+            Click::Toggle => self.view.selection.toggle(tree, node),
+            Click::Run => self.list.select_run(tree, &mut self.view, listed, node),
+            Click::Menu if self.view.selection.keeps(tree, node) => {}
+            Click::Menu | Click::Plain => self.view.select(Some(node)),
+        }
+    }
+
+    /// The same on the map, where there is no order for a run to go by.
+    fn click_block(&mut self, tree: &Tree, click: Click, node: Option<NodeId>) {
+        match (click, node) {
+            (Click::Toggle | Click::Run, Some(node)) => self.view.selection.toggle(tree, node),
+            // Just missed, which shouldn't lose the rest.
+            (Click::Toggle | Click::Run, None) => {}
+            (Click::Menu, Some(node)) if self.view.selection.keeps(tree, node) => {}
+            (Click::Menu | Click::Plain, node) => self.view.select(node),
+        }
+        self.list.reveal_selected();
     }
 
     fn status(&self, ui: &mut Ui, tree: &Tree, news: &News) {
@@ -249,11 +329,26 @@ impl Window {
                 ui.label(progress);
                 ui.separator();
             }
-            if let Some(rest) = self.hovered_rest {
+            let is_several = self.view.selection.is_several();
+            if is_several {
+                let nodes = self.view.selection.outermost(tree);
+                let bytes = nodes.iter().map(|&node| tree.size(node)).sum();
+                let count = size::count(nodes.len() as u64);
+                ui.strong(format!("{count} selected  ·  {}", size::format(bytes)));
+                if self.hovered.is_some() || self.hovered_rest.is_some() {
+                    ui.separator();
+                }
+            }
+            let selected = self.view.selected().filter(|_| !is_several);
+            let hovered = match selected {
+                Some(_) if self.is_by_keys => None,
+                _ => self.hovered,
+            };
+            if let Some(rest) = self.hovered_rest.filter(|_| !self.is_by_keys) {
                 ui.label(rest::explain(rest));
-            } else if let Some(node) = self.hovered.or(self.view.selected()) {
+            } else if let Some(node) = hovered.or(selected) {
                 ui.label(describe(tree, node));
-            } else if !self.is_scanning {
+            } else if !self.is_scanning && !is_several {
                 let mut parts = vec![files];
                 if self.unreadable > 0 {
                     parts.push(format!(
@@ -272,13 +367,7 @@ impl Window {
         });
     }
 
-    fn list(
-        &mut self,
-        ui: &mut Ui,
-        tree: &Tree,
-        settings: &mut Settings,
-        now: SystemTime,
-    ) -> Pointer {
+    fn list(&mut self, ui: &mut Ui, tree: &Tree, settings: &mut Settings, news: &News) -> Pointer {
         if !settings.shows_list {
             return Pointer::default();
         }
@@ -295,7 +384,7 @@ impl Window {
                     listed: settings.listed,
                     is_scanning: self.is_scanning,
                 };
-                self.list.draw(ui, tree, of, settings, now)
+                self.list.draw(ui, tree, of, settings, news)
             });
         settings.list_width = panel.response.rect.width().round() as u16;
         panel.inner
@@ -322,8 +411,8 @@ impl Window {
             .as_ref()
             .map_or(&[][..], |laid_out| &laid_out.blocks);
         let painter = ui.painter_at(rect);
-        let (selected, by) = (self.view.selected(), look.settings.colour_by);
-        map::paint(&painter, &screen, tree, blocks, selected, by);
+        let (selection, by) = (&self.view.selection, look.settings.colour_by);
+        map::paint(&painter, &screen, tree, blocks, selection, by);
         if let Some(node) = look.pointed {
             map::paint_outline(&painter, &screen, blocks, node);
         }
@@ -343,14 +432,14 @@ impl Window {
         {
             details::show(&response, tree, node, look.now);
         }
-        if response.clicked() || response.secondary_clicked() {
-            self.view.select(under_pointer);
-            self.list.reveal_selected();
+        let click = Click::of(&response);
+        if let Some(click) = click {
+            self.click_block(tree, click, under_pointer);
         }
-        if response.double_clicked() {
+        if response.double_clicked() && matches!(click, Some(Click::Plain)) {
             self.view.zoom_in(tree);
         }
-        item_menu::show(&response, || tree.path(self.target()))
+        item_menu::show(&response, tree, &self.targets(tree), look.disk)
     }
 
     fn lay_out(&mut self, tree: &Tree, area: Rect, style: Style, rests: &[Rest], time: f64) {
@@ -376,6 +465,17 @@ impl Window {
     }
 }
 
+/// Where an arrow key points.
+fn direction(command: Command) -> Option<Direction> {
+    match command {
+        Command::SelectNext => Some(Direction::Down),
+        Command::SelectPrevious => Some(Direction::Up),
+        Command::Left => Some(Direction::Left),
+        Command::Right => Some(Direction::Right),
+        _ => None,
+    }
+}
+
 /// What the map is drawn from, besides the tree.
 struct Look<'a> {
     /// The item under the pointer in the list.
@@ -383,6 +483,7 @@ struct Look<'a> {
     rests: &'a [Rest],
     settings: &'a Settings,
     now: SystemTime,
+    disk: &'static dyn Disk,
 }
 
 /// What the colours mean.

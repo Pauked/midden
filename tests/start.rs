@@ -11,8 +11,6 @@ use eframe::egui::{Key, Modifiers, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use midden::app::{App, Mac};
-use midden::cache::Cache;
-use midden::disk::MacDisk;
 use midden::session::Session;
 use midden::settings::{Settings, Store};
 use midden::tree::Tree;
@@ -34,15 +32,9 @@ fn photos() -> Drive {
 
 fn mac(home: &Path, store: Store) -> Mac {
     Mac {
-        home: home.to_owned(),
         store,
-        scans: Cache::default(),
-        disk: &MacDisk,
         drives: || vec![photos()],
-        choose_folder: || None,
-        reveal: |_| Ok(()),
-        trash: |_| Ok(()),
-        log: None,
+        ..Mac::inert(home)
     }
 }
 
@@ -274,4 +266,43 @@ fn the_open_shortcut_shows_the_drives_as_the_button_does() {
     harness.key_press_modifiers(Modifiers::COMMAND, Key::O);
     harness.run_steps(3);
     assert!(harness.query_by_label_contains("Photos,").is_some());
+}
+
+fn focused(harness: &Harness<'_, App>, label: &str) -> bool {
+    harness.get_by_label_contains(label).is_focused()
+}
+
+#[test]
+fn down_from_an_empty_box_goes_through_the_drives_and_return_opens_one() -> TestResult {
+    let (_folder, home) = home()?;
+    let documents = home.join("Documents");
+    let folder = tempdir()?;
+    let store = Store::new(folder.path().join("settings.toml"));
+    store.save(&Settings {
+        favourites: vec![documents.clone()],
+        ..Settings::default()
+    })?;
+    let mut harness = window(App::new(mac(&home, store)));
+    press(&mut harness, Key::ArrowDown);
+    assert!(focused(&harness, "Photos,"));
+    press(&mut harness, Key::ArrowUp);
+    assert!(!focused(&harness, "Photos,"), "back in the box");
+    press(&mut harness, Key::ArrowDown);
+    press(&mut harness, Key::ArrowDown);
+    assert!(focused(&harness, "~/Documents"));
+    press(&mut harness, Key::ArrowDown);
+    assert!(focused(&harness, "~/Documents"), "it is the last");
+    press(&mut harness, Key::Enter);
+    assert_eq!(harness.state().folder(), Some(documents));
+    Ok(())
+}
+
+#[test]
+fn tab_leaves_an_empty_box_for_the_buttons_and_drives() {
+    let mut harness = window(App::new(mac(Path::new("/Users/sam"), Store::default())));
+    press(&mut harness, Key::Tab);
+    assert!(focused(&harness, "Choose Folder…"));
+    press(&mut harness, Key::Tab);
+    press(&mut harness, Key::Tab);
+    assert!(focused(&harness, "Photos,"));
 }
