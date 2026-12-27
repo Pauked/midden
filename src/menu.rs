@@ -16,7 +16,8 @@ type Entry = Option<(&'static str, Command)>;
 
 /// `None` is a line between groups.
 const FILE: &[Entry] = &[
-    Some(("Open…", Command::ChooseFolder)),
+    Some(("Open…", Command::ShowDrives)),
+    Some(("Choose Folder…", Command::ChooseFolder)),
     Some(("Go to Folder…", Command::GoToFolder)),
     None,
     Some(("Scan Again", Command::Refresh)),
@@ -33,13 +34,13 @@ const GO: &[Entry] = &[
     Some(("Forward", Command::Forward)),
     Some(("Enclosing Folder", Command::Up)),
     Some(("Top of Scan", Command::Top)),
-    None,
-    Some(("Drives and Favourites", Command::ShowDrives)),
 ];
 const LIST: (&str, Command) = ("Show or Hide List", Command::ToggleList);
+const BIGGEST: (&str, Command) = ("List Biggest Files or Folder", Command::ToggleBiggest);
 const WHOLE_DISK: (&str, Command) = ("Show or Hide Free Space", Command::ToggleWholeDisk);
 const COLOURS: (&str, Command) = ("Change Colours", Command::NextColours);
 const SETTINGS: (&str, Command) = ("Settings…", Command::Settings);
+const LOG: (&str, Command) = ("Show Log in Finder", Command::ShowLog);
 const SHORTCUTS: (&str, Command) = ("Keyboard Shortcuts", Command::About);
 
 pub struct Menus {
@@ -84,7 +85,13 @@ impl Menus {
         let view = Submenu::new("View", true);
         fill(
             &view,
-            &[Some(LIST), Some(WHOLE_DISK), Some(COLOURS), None],
+            &[
+                Some(LIST),
+                Some(BIGGEST),
+                Some(WHOLE_DISK),
+                Some(COLOURS),
+                None,
+            ],
             &mut items,
         )?;
         // macOS's own, so that its usual keys for this work as well.
@@ -100,7 +107,7 @@ impl Menus {
         ])?;
 
         let help = Submenu::new("Help", true);
-        fill(&help, &[Some(SHORTCUTS)], &mut items)?;
+        fill(&help, &[Some(SHORTCUTS), Some(LOG)], &mut items)?;
 
         bar.append_items(&[&app, &file, &view, &go, &window, &help])?;
         bar.init_for_nsapp();
@@ -164,12 +171,13 @@ fn accelerator(command: Command) -> Option<Accelerator> {
 
 #[cfg(test)]
 mod tests {
-    use super::{COLOURS, FILE, GO, LIST, SETTINGS, SHORTCUTS, WHOLE_DISK, accelerator};
+    use super::{BIGGEST, COLOURS, FILE, GO, LIST, SETTINGS, SHORTCUTS, WHOLE_DISK, accelerator};
 
     #[test]
     fn every_item_shows_its_shortcut() {
         let entries = FILE.iter().chain(GO).flatten().chain([
             &LIST,
+            &BIGGEST,
             &WHOLE_DISK,
             &COLOURS,
             &SETTINGS,

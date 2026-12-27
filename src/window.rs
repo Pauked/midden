@@ -16,8 +16,9 @@ use crate::list::{self, List, Pointer};
 use crate::map::{self, Screen};
 use crate::path_bar;
 use crate::rest;
-use crate::settings::Settings;
+use crate::settings::{Listed, Settings};
 use crate::size;
+use crate::toolbar;
 use crate::tree::{NodeId, Tree};
 use crate::view::View;
 
@@ -130,17 +131,19 @@ impl Window {
         settings: &mut Settings,
     ) -> bool {
         match command {
-            Command::SelectNext => self.step(ui, tree, 1),
-            Command::SelectPrevious => self.step(ui, tree, -1),
+            Command::SelectNext => self.step(ui, tree, settings.listed, 1),
+            Command::SelectPrevious => self.step(ui, tree, settings.listed, -1),
             Command::OpenSelected => {
-                self.view.select(list::marked(tree, &self.view));
-                self.view.zoom_in(tree);
+                if let Some(node) = list::marked(tree, &self.view, settings.listed) {
+                    self.view.open(tree, node);
+                }
             }
             Command::Up => self.view.zoom_out(tree),
             Command::Top => self.view.zoom_full(tree),
             Command::Back if !self.view.back(tree) => return false,
             Command::Forward => self.view.forward(tree),
             Command::ToggleList => settings.shows_list = !settings.shows_list,
+            Command::ToggleBiggest => settings.toggle_biggest(),
             Command::ToggleWholeDisk => {
                 settings.shows_whole_disk = !settings.shows_whole_disk;
             }
@@ -168,10 +171,13 @@ impl Window {
         self.view.folder() == tree.root()
     }
 
-    fn step(&mut self, ui: &Ui, tree: &Tree, steps: isize) {
-        let next = self
-            .list
-            .step(ui, tree, &self.view, self.is_scanning, steps);
+    fn step(&mut self, ui: &Ui, tree: &Tree, listed: Listed, steps: isize) {
+        let of = list::Of {
+            view: &self.view,
+            listed,
+            is_scanning: self.is_scanning,
+        };
+        let next = self.list.step(ui, tree, of, steps);
         self.view.select(next);
     }
 
@@ -182,8 +188,11 @@ impl Window {
         settings: &mut Settings,
         news: &News,
     ) -> Option<Wish> {
+        let has_free_space = news.space.is_some() && self.is_at_top(tree);
         let mut wish = egui::Panel::top("buttons")
-            .show(ui, |ui| self.buttons(ui, tree, settings, news))
+            .show(ui, |ui| {
+                toolbar::draw(ui, tree, &mut self.view, settings, has_free_space)
+            })
             .inner;
         let folder = self.view.folder();
         let path = egui::Panel::top("path").show(ui, |ui| {
@@ -221,56 +230,12 @@ impl Window {
         if in_list.clicked {
             self.view.select(in_list.on);
         }
-        if in_list.double_clicked {
-            self.view.zoom_in(tree);
+        if in_list.double_clicked
+            && let Some(node) = in_list.on
+        {
+            self.view.open(tree, node);
         }
         wish.or(in_list.wish).or(on_map.inner)
-    }
-
-    fn buttons(
-        &mut self,
-        ui: &mut Ui,
-        tree: &Tree,
-        settings: &mut Settings,
-        news: &News,
-    ) -> Option<Wish> {
-        let mut wish = None;
-        ui.horizontal(|ui| {
-            if ui.button("Open").clicked() {
-                wish = Some(Wish::OpenAnother);
-            }
-            if ui.button("Go to Folder").clicked() {
-                wish = Some(Wish::GoToFolder);
-            }
-            ui.separator();
-            let mut button = |label, enabled| ui.add_enabled(enabled, egui::Button::new(label));
-            if button("Zoom In", self.view.can_zoom_in(tree)).clicked() {
-                self.view.zoom_in(tree);
-            }
-            if button("Zoom Out", self.view.can_zoom_out(tree)).clicked() {
-                self.view.zoom_out(tree);
-            }
-            if button("Zoom Full", self.view.can_zoom_out(tree)).clicked() {
-                self.view.zoom_full(tree);
-            }
-            ui.toggle_value(&mut settings.shows_list, "List");
-            let has_rest = news.space.is_some() && self.is_at_top(tree);
-            ui.add_enabled_ui(has_rest, |ui| {
-                ui.toggle_value(&mut settings.shows_whole_disk, "Free Space");
-            });
-            let path = tree.path(self.view.folder());
-            let mut is_favourite = settings.is_favourite(&path);
-            if ui.toggle_value(&mut is_favourite, "Favourite").clicked() {
-                settings.toggle_favourite(&path);
-            }
-            if ui.button("Settings").clicked() {
-                wish = Some(Wish::Settings);
-            }
-            if ui.button("About").clicked() {
-                wish = Some(Wish::About);
-            }
-        });
-        wish
     }
 
     fn status(&self, ui: &mut Ui, tree: &Tree, news: &News) {
@@ -321,8 +286,16 @@ impl Window {
             .default_size(f32::from(settings.list_width))
             .size_range(140.0..=600.0)
             .show(ui, |ui| {
-                self.list
-                    .draw(ui, tree, &self.view, self.is_scanning, settings, now)
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut settings.listed, Listed::Folder, "This Folder");
+                    ui.selectable_value(&mut settings.listed, Listed::Biggest, "Biggest Files");
+                });
+                let of = list::Of {
+                    view: &self.view,
+                    listed: settings.listed,
+                    is_scanning: self.is_scanning,
+                };
+                self.list.draw(ui, tree, of, settings, now)
             });
         settings.list_width = panel.response.rect.width().round() as u16;
         panel.inner
@@ -412,15 +385,11 @@ struct Look<'a> {
     now: SystemTime,
 }
 
-/// What the colours mean, if they need explaining.
+/// What the colours mean.
 fn legend(ui: &mut Ui, by: ColourBy) {
-    let legend = colour::legend(by);
-    if legend.is_empty() {
-        return;
-    }
     egui::Panel::bottom("legend").show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            for (name, colour) in legend {
+            for (name, colour) in colour::legend(by) {
                 let size = egui::vec2(12.0, 12.0);
                 let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                 ui.painter().rect_filled(rect, 0.0, colour);

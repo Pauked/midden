@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.0.13
+
+### Added
+
+- **Biggest Files**, above the list or `Command-B`: the 100 largest files in the folder on show, at any depth, so on a whole drive the 100 largest anywhere on it. Each says which folder it is in. Double-click or `Return` goes to that folder
+- `cargo run --example screens` draws it
+- A log of what it opened, scanned, saved and couldn't do, and how long each took: `~/Library/Logs/midden/midden.log`, or Help > Show Log in Finder. It has folder names in it and stays on this Mac
+- A key to the colours of the levels, as sizes and kinds have
+- Who made it, in the About window
+
+### Changed
+
+- The buttons have icons and are in groups: where to look, zooming, what to show, and Favourite, whose star fills in. Settings and About are at the far right. In a narrow window only the icons show. Resting on one gives its name and shortcut
+- Colouring by size tells files of 100 GB and 1 TB from those of 10 GB
+- `Command-O` shows the drives and favourites, as the Open button does. Choosing a folder is `Shift-Command-O`
+
+### Fixed
+
+- The Dock shows midden's own icon while it is open
+- Picking another drive while a scan of the main disk was on show opened the empty folder where that drive is attached, instead of the drive
+
 ## 0.0.12
 
 ### Added

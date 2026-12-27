@@ -8,10 +8,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::colour::ColourBy;
 
+/// What the list is of.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Listed {
+    /// What is directly in the folder on show.
+    #[default]
+    Folder,
+    /// The largest files in it, at any depth.
+    Biggest,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub shows_list: bool,
+    pub listed: Listed,
     /// Free space and the rest, beside the files on a drive.
     pub shows_whole_disk: bool,
     pub list_width: u16,
@@ -25,6 +37,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             shows_list: true,
+            listed: Listed::default(),
             shows_whole_disk: true,
             list_width: 260,
             colour_by: ColourBy::default(),
@@ -35,6 +48,17 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Lists the biggest files, or the folder again.
+    pub fn toggle_biggest(&mut self) {
+        let is_listing = self.shows_list && self.listed == Listed::Biggest;
+        self.listed = if is_listing {
+            Listed::Folder
+        } else {
+            Listed::Biggest
+        };
+        self.shows_list = true;
+    }
+
     #[must_use]
     pub fn is_favourite(&self, path: &Path) -> bool {
         self.favourites.iter().any(|favourite| favourite == path)

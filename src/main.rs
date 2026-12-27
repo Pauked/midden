@@ -13,6 +13,7 @@ use midden::cache::Cache;
 use midden::config::{Config, Environment};
 use midden::demo;
 use midden::disk::MacDisk;
+use midden::log;
 use midden::settings::Store;
 use midden::volumes;
 
@@ -42,12 +43,15 @@ fn main() -> Result<()> {
         Environment::Prod => this_mac()?,
         Environment::Demo => demo_mac()?,
     });
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "midden started");
     if let Some(folder) = &args.folder {
         app.open(folder);
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("midden")
+            // Nothing, or eframe puts its own in the Dock in place of the app's.
+            .with_icon(egui::IconData::default())
             .with_inner_size([1200.0, 800.0])
             .with_min_inner_size([400.0, 300.0]),
         renderer: eframe::Renderer::Wgpu,
@@ -81,7 +85,17 @@ impl eframe::App for Midden {
 fn this_mac() -> Result<Mac> {
     let home = env::home_dir().context("can't find your home folder")?;
     let settings = home.join("Library/Application Support/midden/settings.toml");
+    let log = home.join("Library/Logs/midden/midden.log");
+    // Worth knowing, but no reason not to start.
+    let log = match log::start(&log) {
+        Ok(()) => Some(log),
+        Err(error) => {
+            eprintln!("can't write {}: {error}", log.display());
+            None
+        }
+    };
     Ok(Mac {
+        log,
         store: Store::new(settings),
         scans: Cache::new(home.join("Library/Caches/midden")),
         home,

@@ -1,7 +1,8 @@
 [package]
 name = "midden"
-version = "0.0.12"
+version = "0.0.13"
 edition = "2024"
+authors = ["Paul Healey"]
 description = "See what is filling a disk, as one picture"
 license = "MIT"
 publish = false
@@ -20,6 +21,8 @@ rfd = { version = "0.18.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.24"
 toml = "1.2.3"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["std", "fmt", "registry", "tracing-log"] }
 
 [profile.dev]
 # Line tables keep backtraces readable; full debug info makes target/ huge.

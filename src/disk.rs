@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::bulk::Folder;
 use crate::scan::{self, ScanError};
 use crate::tree::SharedTree;
 use crate::volumes;
@@ -27,6 +28,9 @@ pub trait Disk: Sync {
     fn name(&self, path: &Path) -> String;
     /// Adds everything in `root` to `tree`. Returns what could not be read.
     fn scan(&self, root: &Path, tree: &SharedTree) -> Result<Vec<PathBuf>, ScanError>;
+    /// Whether a scan of `root` would look inside `folder`, which is below it.
+    /// Not if another drive is there.
+    fn is_same_drive(&self, root: &Path, folder: &Path) -> bool;
     /// `None` for a folder that is not a whole drive.
     fn space(&self, root: &Path) -> Option<Space>;
     fn now(&self) -> SystemTime;
@@ -65,6 +69,15 @@ impl Disk for MacDisk {
 
     fn scan(&self, root: &Path, tree: &SharedTree) -> Result<Vec<PathBuf>, ScanError> {
         scan::scan(root, tree)
+    }
+
+    fn is_same_drive(&self, root: &Path, folder: &Path) -> bool {
+        let volume = |path| Folder::open(path).and_then(|folder| folder.volume()).ok();
+        match (volume(root), volume(folder)) {
+            (Some(root), Some(folder)) => root == folder,
+            // One has gone since, or can't be read. The scan is all there is.
+            _ => true,
+        }
     }
 
     fn space(&self, root: &Path) -> Option<Space> {

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering as Atomic};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// A file or folder in a [`Tree`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(usize);
 
 impl NodeId {

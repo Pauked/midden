@@ -42,6 +42,7 @@ fn mac(home: &Path, store: Store) -> Mac {
         choose_folder: || None,
         reveal: |_| Ok(()),
         trash: |_| Ok(()),
+        log: None,
     }
 }
 
@@ -245,4 +246,32 @@ fn the_window_keeps_the_same_list_width_every_time() -> TestResult {
     harness.run_steps(10);
     assert_eq!(harness.state().settings().list_width, 300);
     Ok(())
+}
+
+/// A scan of the main disk holds an empty folder where each other drive is.
+#[test]
+fn a_folder_on_another_drive_gets_its_own_scan() {
+    let mut tree = Tree::new("/");
+    tree.add_folder(tree.top(), "dev");
+    tree.add_folder(tree.top(), "Users");
+    let mut app = App::new(mac(Path::new("/Users/sam"), Store::default()));
+    app.show(Session::showing(tree));
+
+    app.open(Path::new("/Users"));
+    assert!(!app.is_scanning(), "the same drive, by another way in");
+    assert_eq!(app.folder(), Some(PathBuf::from("/Users")));
+    app.open(Path::new("/dev"));
+    assert!(app.is_scanning());
+    assert_eq!(app.folder(), Some(PathBuf::from("/dev")));
+}
+
+#[test]
+fn the_open_shortcut_shows_the_drives_as_the_button_does() {
+    let mut app = App::new(mac(Path::new("/Users/sam"), Store::default()));
+    app.show(Session::showing(Tree::new("/disk")));
+    let mut harness = window(app);
+    assert!(harness.query_by_label_contains("Photos,").is_none());
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::O);
+    harness.run_steps(3);
+    assert!(harness.query_by_label_contains("Photos,").is_some());
 }

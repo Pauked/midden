@@ -61,6 +61,7 @@ pub fn mac(folder: &Path) -> Result<Mac, DemoError> {
         choose_folder: || None,
         // Gone from the map until the next scan, like the rest of the pretence.
         trash: |_| Ok(()),
+        log: None,
         reveal: |_| Err(io::Error::other("the demo never opens the Finder")),
     })
 }
@@ -146,6 +147,10 @@ impl Disk for DemoDisk {
         }
         tree.lock().sort();
         Ok(Vec::new())
+    }
+
+    fn is_same_drive(&self, root: &Path, folder: &Path) -> bool {
+        root.starts_with(PHOTOS_PATH) == folder.starts_with(PHOTOS_PATH)
     }
 
     fn space(&self, root: &Path) -> Option<Space> {

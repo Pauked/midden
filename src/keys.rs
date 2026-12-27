@@ -17,6 +17,7 @@ pub enum Command {
     ChooseFolder,
     ShowDrives,
     ToggleList,
+    ToggleBiggest,
     ToggleWholeDisk,
     NextColours,
     CopyPath,
@@ -26,6 +27,7 @@ pub enum Command {
     /// Counting from 0.
     OpenFavourite(usize),
     About,
+    ShowLog,
     FullScreen,
     Minimise,
     CloseWindow,
@@ -82,7 +84,7 @@ const BINDINGS: &[Binding] = &[
             key(NONE, Key::Enter),
             key(COMMAND, Key::ArrowDown),
         ],
-        does: "Open the selected folder",
+        does: "Open the selected folder, or the one a big file is in",
     },
     Binding {
         command: Command::Up,
@@ -136,12 +138,12 @@ const BINDINGS: &[Binding] = &[
     },
     Binding {
         command: Command::ChooseFolder,
-        keys: &[key(COMMAND, Key::O)],
+        keys: &[key(SHIFT_COMMAND, Key::O)],
         does: "Choose a folder",
     },
     Binding {
         command: Command::ShowDrives,
-        keys: &[key(SHIFT_COMMAND, Key::C)],
+        keys: &[key(COMMAND, Key::O), key(SHIFT_COMMAND, Key::C)],
         does: "Show the drives and favourites",
     },
     Binding {
@@ -153,6 +155,11 @@ const BINDINGS: &[Binding] = &[
         command: Command::ToggleList,
         keys: &[key(COMMAND, Key::L)],
         does: "Show or hide the list",
+    },
+    Binding {
+        command: Command::ToggleBiggest,
+        keys: &[key(COMMAND, Key::B)],
+        does: "List the biggest files, or the folder",
     },
     Binding {
         command: Command::ToggleWholeDisk,
@@ -235,6 +242,13 @@ pub fn help() -> impl Iterator<Item = (String, &'static str)> {
         (keys.join("  "), binding.does)
     });
     bound.chain([("Command-1 to 9".to_owned(), "Open a favourite")])
+}
+
+/// The first of a command's keys, for reading.
+#[must_use]
+pub fn first(command: Command) -> Option<String> {
+    let binding = BINDINGS.iter().find(|binding| binding.command == command)?;
+    binding.keys.first().map(name)
 }
 
 /// A command's keys as a menu wants them, like `Shift+Command+G`. A menu can

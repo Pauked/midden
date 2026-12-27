@@ -54,6 +54,17 @@ impl View {
         }
     }
 
+    /// Shows a folder on its own, or a file in the folder it is in.
+    pub fn open(&mut self, tree: &Tree, node: NodeId) {
+        if tree.is_folder(node) {
+            self.selected = Some(node);
+            self.zoom_in(tree);
+        } else if let Some(folder) = tree.parent(node) {
+            self.show(tree, folder);
+            self.selected = Some(node);
+        }
+    }
+
     pub fn zoom_out(&mut self, tree: &Tree) {
         if let Some(parent) = tree.parent(self.folder) {
             self.show(tree, parent);

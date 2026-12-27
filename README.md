@@ -24,6 +24,7 @@ Nothing is scanned until you pick it, and it is only ever read.
 | Point at a block or a row in the list | See its path and size at the bottom. Rest there for its share, files and date |
 | Click | Select it |
 | Double-click a folder | Show that folder on its own |
+| Pick **Biggest Files** above the list | See the 100 largest files in the folder on show, at any depth. Double-click one to go to its folder |
 | Click a folder in the path above the map | Go there |
 | Click with two fingers, on an item or a part of the path across the top | Reveal it in the Finder, copy its path or move it to the Trash |
 | Swipe right or left with two fingers | Go back or forward |
@@ -31,7 +32,7 @@ Nothing is scanned until you pick it, and it is only ever read.
 | Press | To |
 |---|---|
 | `Up`, `Down` | Move through the list |
-| `Right`, `Return` or `Command-Down` | Open the selected folder |
+| `Right`, `Return` or `Command-Down` | Open the selected folder, or the one a big file is in |
 | `Left`, `Escape`, `Delete` or `Command-Up` | Go up a folder |
 | `Shift-Command-Up` | Go to the top of the scan |
 | `Command-[`, `Command-]` | Go back or forward |
@@ -40,11 +41,12 @@ Nothing is scanned until you pick it, and it is only ever read.
 | `Option-Command-C` | Copy the path of what is selected |
 | `Command-Delete` | Move what is selected to the Trash, after asking |
 | `Shift-Command-G` | Go to a folder: type a path or part of a name. `Tab` finishes it, the arrows pick, `Return` goes |
-| `Command-O` | Choose a folder |
-| `Shift-Command-C` | Show the drives and favourites |
+| `Command-O` or `Shift-Command-C` | Show the drives and favourites |
+| `Shift-Command-O` | Choose a folder |
 | `Command-1` to `Command-9` | Open a favourite |
 | `Command-D` | Add or remove a favourite |
 | `Command-L` | Show or hide the list |
+| `Command-B` | List the 100 biggest files in the folder on show, at any depth, or the folder itself |
 | `Command-E` | Show or hide free space, on a whole drive |
 | `Command-J` | Colour the map by level, size or kind |
 | `Command-,` | Show the settings |
@@ -74,6 +76,17 @@ nothing to clear on them. Settings are kept in
 The latest scan of each of the last ten folders is kept in
 `~/Library/Caches/midden`, to show again without waiting. These files hold the
 names of your files, so only you can read them. They can be deleted at any time.
+
+If something looks wrong, **Help > Show Log in Finder** finds
+`~/Library/Logs/midden/midden.log`: what midden opened, scanned and saved, how
+long each took, and what it couldn't do. To watch it while using the app:
+
+```sh
+tail -f ~/Library/Logs/midden/midden.log
+```
+
+It has folder names in it, only you can read it, and it is never sent anywhere.
+It starts again at 2 MB, keeping the last one as `midden.old.log`.
 
 macOS asks before an app looks in Desktop, Documents, Downloads or another
 drive, and hides some folders without asking. For complete sizes, turn midden on

@@ -52,12 +52,16 @@ const LEVELS: [Color32; 8] = [
     rgb(191, 191, 191),
     rgb(255, 127, 255),
 ];
+const LEVEL_NAMES: [&str; LEVELS.len()] =
+    ["Level 1", "2", "3", "4", "5", "6", "7", "8, then repeats"];
 /// Folders, when the colours are about files.
 const FOLDER: Color32 = rgb(205, 205, 205);
 
 /// Files of at least so many bytes, cool to hot.
-const SIZES: [(u64, &str, Color32); 5] = [
-    (10_000_000_000, "10 GB or more", rgb(255, 110, 110)),
+const SIZES: [(u64, &str, Color32); 7] = [
+    (1_000_000_000_000, "1 TB or more", rgb(205, 130, 255)),
+    (100_000_000_000, "100 GB", rgb(255, 125, 205)),
+    (10_000_000_000, "10 GB", rgb(255, 110, 110)),
     (1_000_000_000, "1 GB", rgb(255, 175, 95)),
     (100_000_000, "100 MB", rgb(255, 235, 100)),
     (10_000_000, "10 MB", rgb(140, 230, 150)),
@@ -175,11 +179,11 @@ pub fn of_several(tree: &Tree, largest: NodeId, depth: usize, by: ColourBy) -> C
     of(tree, file, depth, by)
 }
 
-/// What each colour means. Nothing for levels, which the map shows by itself.
+/// What each colour means. Levels count from the top of the scan.
 #[must_use]
 pub fn legend(by: ColourBy) -> Vec<(&'static str, Color32)> {
     match by {
-        ColourBy::Level => Vec::new(),
+        ColourBy::Level => LEVEL_NAMES.into_iter().zip(LEVELS).collect(),
         ColourBy::Size => SIZES
             .iter()
             .map(|&(_, name, colour)| (name, colour))
@@ -246,13 +250,30 @@ mod tests {
     }
 
     #[test]
+    fn the_key_to_levels_starts_with_what_is_at_the_top() {
+        let legend = legend(ColourBy::Level);
+        assert_eq!(legend.first(), Some(&("Level 1", level(0))));
+        assert_eq!(legend.last(), Some(&("8, then repeats", level(7))));
+        assert_eq!(level(8), level(0));
+    }
+
+    #[test]
     fn bigger_files_are_hotter_and_every_colour_is_explained() {
         let mut tree = Tree::new("/disk");
         let small = tree.add_file(tree.top(), "small", 5);
-        let big = tree.add_file(tree.top(), "big", 10_000_000_000);
+        let big = tree.add_file(tree.top(), "big", 2_000_000_000_000);
         let colour = |node| of(&tree, node, 1, ColourBy::Size);
         let legend = legend(ColourBy::Size);
-        assert_eq!(legend.first(), Some(&("10 GB or more", colour(big))));
+        assert_eq!(legend.first(), Some(&("1 TB or more", colour(big))));
         assert_eq!(legend.last(), Some(&("Less", colour(small))));
+        let film = tree.add_file(tree.top(), "film", 40_000_000_000);
+        let backup = tree.add_file(tree.top(), "backup", 400_000_000_000);
+        let colours = [small, film, backup, big].map(|node| of(&tree, node, 1, ColourBy::Size));
+        for (index, colour) in colours.iter().enumerate() {
+            assert!(
+                !colours[..index].contains(colour),
+                "two sizes look the same"
+            );
+        }
     }
 }

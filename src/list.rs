@@ -8,16 +8,20 @@ use eframe::egui::{
     WidgetInfo, WidgetText, accesskit::Role, pos2, vec2,
 };
 
+use crate::biggest;
 use crate::colour;
 use crate::details;
 use crate::item_menu;
-use crate::settings::Settings;
+use crate::settings::{Listed, Settings};
 use crate::size;
 use crate::tree::{NodeId, Tree};
 use crate::view::View;
 use crate::window::{REDRAW_EVERY, Wish};
 
 const ROW_HEIGHT: f32 = 20.0;
+/// With a second line, for the folder a file is in.
+const TALL_ROW_HEIGHT: f32 = 36.0;
+const MOST_BIGGEST: usize = 100;
 /// Room for the triangle that marks a folder.
 const MARK_WIDTH: f32 = 16.0;
 
@@ -28,10 +32,19 @@ pub struct List {
     reveals_selected: bool,
 }
 
-/// What is in one folder, largest first. Kept, because sorting a very full
+/// What to list, and from where.
+#[derive(Clone, Copy)]
+pub struct Of<'a> {
+    pub view: &'a View,
+    pub listed: Listed,
+    pub is_scanning: bool,
+}
+
+/// What is listed, largest first. Kept, because sorting a very full
 /// folder for every frame would be slow.
 struct Order {
     folder: NodeId,
+    listed: Listed,
     items: Vec<NodeId>,
     time: f64,
 }
@@ -53,17 +66,10 @@ impl List {
 
     /// The item `steps` below the marked one, or above it if negative, staying
     /// within the list. The first item if none is marked.
-    pub fn step(
-        &mut self,
-        ui: &Ui,
-        tree: &Tree,
-        view: &View,
-        is_scanning: bool,
-        steps: isize,
-    ) -> Option<NodeId> {
-        self.put_in_order(ui, tree, view.folder(), is_scanning);
+    pub fn step(&mut self, ui: &Ui, tree: &Tree, of: Of<'_>, steps: isize) -> Option<NodeId> {
+        self.put_in_order(ui, tree, of);
         let items = &self.order.as_ref()?.items;
-        let marked = marked(tree, view);
+        let marked = marked(tree, of.view, of.listed);
         let next = match items.iter().position(|&item| Some(item) == marked) {
             Some(index) => index.saturating_add_signed(steps).min(items.len() - 1),
             None => 0,
@@ -80,15 +86,18 @@ impl List {
         &mut self,
         ui: &mut Ui,
         tree: &Tree,
-        view: &View,
-        is_scanning: bool,
+        of: Of<'_>,
         settings: &Settings,
         now: SystemTime,
     ) -> Pointer {
-        let folder = view.folder();
-        self.put_in_order(ui, tree, folder, is_scanning);
+        let folder = of.view.folder();
+        self.put_in_order(ui, tree, of);
         let items = self.order.as_ref().map_or(&[][..], |order| &order.items);
-        let marked = marked(tree, view);
+        let marked = marked(tree, of.view, of.listed);
+        let row_height = match of.listed {
+            Listed::Folder => ROW_HEIGHT,
+            Listed::Biggest => TALL_ROW_HEIGHT,
+        };
         let reveal = std::mem::take(&mut self.reveals_selected)
             .then(|| items.iter().position(|&item| Some(item) == marked))
             .flatten();
@@ -96,21 +105,21 @@ impl List {
         let mut pointer = Pointer::default();
         ScrollArea::vertical()
             // Each folder starts at its top.
-            .id_salt(folder)
+            .id_salt((folder, of.listed == Listed::Biggest))
             .auto_shrink(false)
             .show_viewport(ui, |ui, visible| {
-                ui.set_height(items.len() as f32 * ROW_HEIGHT);
+                ui.set_height(items.len() as f32 * row_height);
                 let area = ui.max_rect();
                 let row = |index: usize| {
-                    let corner = pos2(area.left(), area.top() + index as f32 * ROW_HEIGHT);
-                    Rect::from_min_size(corner, vec2(area.width(), ROW_HEIGHT))
+                    let corner = pos2(area.left(), area.top() + index as f32 * row_height);
+                    Rect::from_min_size(corner, vec2(area.width(), row_height))
                 };
                 if let Some(index) = reveal {
                     ui.scroll_to_rect(row(index), None);
                 }
                 // Only the rows in sight, so a very full folder costs no more.
-                let first = (visible.top() / ROW_HEIGHT).floor() as usize;
-                let last = (visible.bottom() / ROW_HEIGHT).ceil() as usize;
+                let first = (visible.top() / row_height).floor() as usize;
+                let last = (visible.bottom() / row_height).ceil() as usize;
                 let depth = tree.depth(folder);
                 let in_sight = items.iter().enumerate().take(last).skip(first);
                 for (index, &item) in in_sight {
@@ -120,6 +129,7 @@ impl List {
                         bar: colour::of(tree, item, depth, settings.colour_by),
                         share,
                         is_marked: Some(item) == marked,
+                        place: (of.listed == Listed::Biggest).then(|| place(tree, folder, item)),
                         details: settings.shows_details.then_some(now),
                     };
                     draw_row(ui, tree, item, &look, &mut pointer);
@@ -128,17 +138,25 @@ impl List {
         pointer
     }
 
-    fn put_in_order(&mut self, ui: &Ui, tree: &Tree, folder: NodeId, is_scanning: bool) {
+    fn put_in_order(&mut self, ui: &Ui, tree: &Tree, of: Of<'_>) {
+        let folder = of.view.folder();
         let time = ui.input(|input| input.time);
         let is_current = self.order.as_ref().is_some_and(|order| {
             let is_due = order.items.is_empty() || time - order.time >= REDRAW_EVERY;
-            order.folder == folder && !(is_scanning && is_due)
+            order.folder == folder && order.listed == of.listed && !(of.is_scanning && is_due)
         });
         if !is_current {
-            let mut items = tree.children(folder).to_vec();
-            items.sort_by(|&a, &b| tree.largest_first(a, b));
+            let items = match of.listed {
+                Listed::Folder => {
+                    let mut items = tree.children(folder).to_vec();
+                    items.sort_by(|&a, &b| tree.largest_first(a, b));
+                    items
+                }
+                Listed::Biggest => biggest::files(tree, folder, MOST_BIGGEST),
+            };
             self.order = Some(Order {
                 folder,
+                listed: of.listed,
                 items,
                 time,
             });
@@ -146,10 +164,20 @@ impl List {
     }
 }
 
-/// The item in the folder on show that is selected, or holds what is.
-pub fn marked(tree: &Tree, view: &View) -> Option<NodeId> {
+/// The listed item that is selected, or holds what is.
+pub fn marked(tree: &Tree, view: &View, listed: Listed) -> Option<NodeId> {
     let selected = view.selected()?;
-    tree.item_holding(view.folder(), selected)
+    match listed {
+        Listed::Folder => tree.item_holding(view.folder(), selected),
+        Listed::Biggest => Some(selected),
+    }
+}
+
+/// The folder a file is in, starting from the one on show.
+fn place(tree: &Tree, folder: NodeId, file: NodeId) -> String {
+    let path = tree.path(tree.parent(file).unwrap_or(folder));
+    let below = path.strip_prefix(tree.path(folder)).unwrap_or(&path);
+    below.display().to_string()
 }
 
 struct Look {
@@ -158,6 +186,8 @@ struct Look {
     /// How much of the folder this item is, from 0 to 1.
     share: f32,
     is_marked: bool,
+    /// The folder it is in, on a second line.
+    place: Option<String>,
     /// The date to go by, if there is more to say about it.
     details: Option<SystemTime>,
 }
@@ -172,7 +202,10 @@ fn draw_row(ui: &Ui, tree: &Tree, item: NodeId, look: &Look, pointer: &mut Point
             Role::Button,
             true,
             look.is_marked,
-            format!("{name}, {size}"),
+            match &look.place {
+                Some(place) if !place.is_empty() => format!("{name}, {size}, in {place}"),
+                _ => format!("{name}, {size}"),
+            },
         )
     });
     if response.hovered() {
@@ -207,7 +240,10 @@ fn draw_row(ui: &Ui, tree: &Tree, item: NodeId, look: &Look, pointer: &mut Point
     } else {
         visuals.text_color()
     };
-    let middle = rect.center().y;
+    let middle = match look.place {
+        Some(_) => rect.top() + ROW_HEIGHT / 2.0,
+        None => rect.center().y,
+    };
     if tree.is_folder(item) {
         let left = rect.left() + 5.0;
         let triangle = vec![
@@ -233,4 +269,18 @@ fn draw_row(ui: &Ui, tree: &Tree, item: NodeId, look: &Look, pointer: &mut Point
         TextStyle::Body,
     );
     painter.galley(pos2(left, middle - galley.size().y / 2.0), galley, colour);
+    if let Some(place) = &look.place {
+        let galley = WidgetText::from(place).into_galley(
+            ui,
+            Some(TextWrapMode::Truncate),
+            rect.right() - 4.0 - left,
+            TextStyle::Small,
+        );
+        let colour = if look.is_marked {
+            colour
+        } else {
+            visuals.weak_text_color()
+        };
+        painter.galley(pos2(left, middle + 8.0), galley, colour);
+    }
 }

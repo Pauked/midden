@@ -48,6 +48,7 @@ fn mac(home: &Path) -> Mac {
         choose_folder: || None,
         reveal: |_| Ok(()),
         trash: |_| Ok(()),
+        log: None,
     }
 }
 
@@ -265,7 +266,7 @@ fn selecting_a_block_scrolls_the_list_to_its_row() {
     assert!(harness.query_by_label("file 39, 1.0 MB").is_none());
 
     // Whichever file is at the far corner of the map, it is well down the list.
-    click(&mut harness, pos2(320.0, 365.0));
+    click(&mut harness, pos2(320.0, 340.0));
     harness.run_steps(60);
     assert!(harness.query_by_label("file 00, 1.0 MB").is_none());
 }

@@ -209,7 +209,7 @@ fn the_colours_can_be_changed_and_are_explained() -> TestResult {
     assert!(harness.query_by_label("Video").is_none());
     harness.key_press_modifiers(Modifiers::COMMAND, Key::J);
     harness.run_steps(3);
-    assert!(harness.query_by_label("10 GB or more").is_some());
+    assert!(harness.query_by_label("1 TB or more").is_some());
 
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
     harness.run_steps(3);

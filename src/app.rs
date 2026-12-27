@@ -20,6 +20,7 @@ use crate::start::{self, Choice, Start};
 use crate::swipe::Swipe;
 use crate::volumes::Drive;
 use crate::window::Wish;
+use tracing::{debug, info, warn};
 
 /// Seconds between looking for drives that were plugged in or removed.
 const LOOK_FOR_DRIVES_EVERY: f64 = 2.0;
@@ -38,6 +39,8 @@ pub struct Mac {
     pub reveal: fn(&Path) -> io::Result<()>,
     /// Moves a file or folder to the Trash.
     pub trash: fn(&Path) -> io::Result<()>,
+    /// What midden says it did, if it says so anywhere.
+    pub log: Option<PathBuf>,
 }
 
 pub struct App {
@@ -119,12 +122,14 @@ impl App {
     /// Goes to a folder: straight there if it is in the scan on show, and with a
     /// new scan if not.
     pub fn open(&mut self, path: &Path) {
+        info!(path = %path.display(), "opening");
         let folder = match self.mac.disk.find(path) {
             Ok(folder) => folder,
             Err(problem) => return self.fail(problem),
         };
         let session = self.session.as_mut();
         if session.is_some_and(|session| session.show(&folder)) {
+            debug!("it is in the scan on show");
             self.screen = Screen::Map;
             self.problem = None;
         } else {
@@ -133,6 +138,7 @@ impl App {
     }
 
     fn fail(&mut self, problem: String) {
+        warn!("{problem}");
         if self.screen == Screen::GoToFolder {
             self.go_to.show_problem(problem);
         } else {
@@ -197,6 +203,7 @@ impl App {
             | Command::OpenFavourite(_)
             | Command::Settings
             | Command::About => true,
+            Command::ShowLog => self.mac.log.is_some(),
             Command::Forward => self.session.is_some(),
             Command::Trash => self.screen == Screen::Map && !self.is_scanning(),
             Command::ToggleWholeDisk => {
@@ -254,7 +261,7 @@ impl App {
         if let Some(Err(problem)) = self.session.as_mut().map(Session::finish_work) {
             self.session = None;
             self.screen = Screen::Start;
-            self.problem = Some(problem);
+            self.fail(problem);
         }
         self.look_for_drives(ui);
         let action = self.command(ui);
@@ -330,6 +337,7 @@ impl App {
             Command::ShowDrives => Some(Action::Show(Screen::Start)),
             Command::About => Some(Action::About),
             Command::Settings => Some(Action::Settings),
+            Command::ShowLog => self.mac.log.clone().map(Action::Reveal),
             Command::OpenFavourite(index) => {
                 let favourite = self.settings.favourites.get(index);
                 favourite.cloned().map(Action::Open)

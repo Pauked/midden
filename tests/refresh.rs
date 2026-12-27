@@ -48,6 +48,7 @@ fn open(disk: &Disk) -> Harness<'static, App> {
         choose_folder: || None,
         reveal: |_| Ok(()),
         trash: |_| Ok(()),
+        log: None,
     });
     app.open(&disk.root);
     let mut harness = Harness::builder()

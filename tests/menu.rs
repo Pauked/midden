@@ -23,6 +23,7 @@ fn window(tree: Option<Tree>) -> Harness<'static, App> {
         choose_folder: || None,
         reveal: |_| Ok(()),
         trash: |_| Ok(()),
+        log: None,
     });
     if let Some(tree) = tree {
         app.show(Session::showing(tree));

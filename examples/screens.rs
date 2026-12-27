@@ -32,7 +32,7 @@ type Window = Harness<'static, App>;
 /// What to do before a picture, starting from the start screen.
 type Prepare = fn(&mut Window);
 
-const SHOTS: [(&str, Prepare); 7] = [
+const SHOTS: [(&str, Prepare); 8] = [
     ("start", |_| {}),
     ("map", |window| {
         open_afresh(window);
@@ -42,6 +42,10 @@ const SHOTS: [(&str, Prepare); 7] = [
         open_afresh(window);
         press(window, Modifiers::COMMAND, Key::J);
         press(window, Modifiers::COMMAND, Key::J);
+    }),
+    ("biggest", |window| {
+        open_afresh(window);
+        press(window, Modifiers::COMMAND, Key::B);
     }),
     ("trash", |window| {
         open_afresh(window);

@@ -92,6 +92,10 @@ impl Disk for FilmDisk {
         Ok(Vec::new())
     }
 
+    fn is_same_drive(&self, root: &Path, folder: &Path) -> bool {
+        DemoDisk.is_same_drive(root, folder)
+    }
+
     fn space(&self, root: &Path) -> Option<Space> {
         DemoDisk.space(root)
     }

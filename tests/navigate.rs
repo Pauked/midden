@@ -31,6 +31,7 @@ fn mac(store: Store) -> Mac {
         choose_folder: || None,
         reveal: |_| Ok(()),
         trash: |_| Ok(()),
+        log: None,
     }
 }
 
@@ -310,4 +311,19 @@ fn a_question_mark_shows_the_shortcuts_except_while_typing() {
     let mut start = window(App::new(mac(Store::default())));
     press(&mut start, Modifiers::SHIFT, Key::Questionmark);
     assert!(start.query_by_label(version).is_none());
+}
+
+#[test]
+fn in_a_narrow_window_the_buttons_still_fit_and_work() {
+    let mut harness = harness();
+    harness.set_size(vec2(460.0, 400.0));
+    harness.run_steps(3);
+    let favourite = harness.get_by_label("Favourite").rect();
+    let settings = harness.get_by_label("Settings").rect();
+    assert!(favourite.right() < settings.left());
+    assert!(harness.get_by_label("About").rect().right() <= 460.0);
+    type_keys(&mut harness, &[Key::ArrowDown]);
+    harness.get_by_label("Zoom In").click();
+    harness.run_steps(3);
+    assert!(is_at(&harness, "/disk/films"));
 }

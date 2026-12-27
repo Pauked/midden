@@ -14,6 +14,7 @@ pub fn draw(ui: &Ui) -> bool {
         ui.label(concat!("Built ", env!("BUILD_DATE")));
         ui.add_space(6.0);
         ui.label("See what is filling a disk, as one picture.");
+        ui.label("Made by Paul Healey.");
         ui.weak("Inspired by SpaceMonger, by Sean Werkema.");
         ui.separator();
         ScrollArea::vertical()

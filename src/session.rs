@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::Ui;
 
@@ -17,6 +17,10 @@ use crate::size;
 use crate::trash::{self, Question};
 use crate::tree::{SharedTree, Tree};
 use crate::window::{self, News, Window, Wish};
+use tracing::{debug, info, warn};
+
+/// There can be thousands, mostly in the same few folders.
+const MOST_UNREADABLE_LOGGED: usize = 50;
 
 /// A running scan, which ends with what it could not read.
 pub type Worker = JoinHandle<Result<Vec<PathBuf>, ScanError>>;
@@ -78,11 +82,27 @@ impl Session {
     #[must_use]
     pub fn open(root: PathBuf, cache: Cache, disk: &'static dyn Disk) -> Self {
         if cache.saved_at(&root).is_none() {
+            info!(root = %root.display(), "no saved scan, so scanning");
             return Self::scan(root, cache, disk);
         }
         let loader = thread::spawn({
             let (root, cache) = (root.clone(), cache.clone());
-            move || cache.load(&root)
+            move || {
+                let start = Instant::now();
+                let saved = cache.load(&root);
+                let took = start.elapsed();
+                match &saved {
+                    Some(saved) => info!(
+                        root = %root.display(),
+                        files = saved.tree.files(),
+                        bytes = saved.tree.size(saved.tree.root()),
+                        ?took,
+                        "opened the saved scan"
+                    ),
+                    None => warn!(root = %root.display(), ?took, "the saved scan is no good"),
+                }
+                saved
+            }
         });
         let tree = Arc::new(SharedTree::new(Tree::new(root)));
         Self::with(tree, Some(Work::Load(loader)), cache, disk)
@@ -170,8 +190,12 @@ impl Session {
         &self.tree
     }
 
-    /// Shows a folder that the scan has found. `false` if it has not.
+    /// Shows a folder that the scan has looked in. `false` if it has not: where
+    /// another drive is, it only found an empty folder.
     pub fn show(&mut self, path: &Path) -> bool {
+        if path.starts_with(&self.root) && !self.disk.is_same_drive(&self.root, path) {
+            return false;
+        }
         let tree = self.tree.lock();
         let folder = tree.folder_at(path);
         if let Some(folder) = folder {
@@ -182,6 +206,7 @@ impl Session {
 
     /// Does what a shortcut asks. `false` if there is nowhere to go back to.
     pub fn obey(&mut self, ui: &Ui, command: Command, settings: &mut Settings) -> bool {
+        debug!(?command, "asked for");
         self.problem = None;
         self.notice = None;
         if command == Command::Refresh {
@@ -199,6 +224,7 @@ impl Session {
 
     /// Says what went wrong, until something else is done.
     pub fn show_problem(&mut self, problem: String) {
+        warn!("{problem}");
         self.problem = Some(problem);
     }
 
@@ -248,6 +274,7 @@ impl Session {
         };
         let bytes = tree.size(node);
         let name = tree.name(node).to_string_lossy().into_owned();
+        info!(path = %path.display(), bytes, "moved to the Trash");
         tree.remove(node);
         self.window.leave_out_gone(&tree);
         drop(tree);
@@ -264,6 +291,7 @@ impl Session {
     /// Scans again, leaving the map as it is until that is done.
     pub fn refresh(&mut self) {
         if self.work.is_none() {
+            info!(root = %self.root.display(), "refreshing");
             let (tree, worker) = start_scan(self.disk, self.root.clone());
             self.work = Some(Work::Refresh(tree, worker));
             self.problem = None;
@@ -330,7 +358,7 @@ impl Session {
         if let Some(saving) = self.saving.take_if(|saving| saving.is_finished())
             && let Err(error) = saving.join().unwrap_or_else(|_| Err(stopped()))
         {
-            self.problem = Some(format!("can't save this scan: {error}"));
+            self.show_problem(format!("can't save this scan: {error}"));
         }
         match self.work.take_if(|work| work.is_finished()) {
             None => {}
@@ -354,7 +382,7 @@ impl Session {
                     self.is_saved_one = false;
                     self.save();
                 }
-                Err(problem) => self.problem = Some(problem),
+                Err(problem) => self.show_problem(problem),
             },
         }
         Ok(())
@@ -385,7 +413,10 @@ impl Session {
         let (cache, tree) = (self.cache.clone(), Arc::clone(&self.tree));
         let (unreadable, space) = (self.window.unreadable(), self.space);
         self.saving = Some(thread::spawn(move || {
-            cache.save(&tree, unreadable, space, time)
+            let start = Instant::now();
+            let saved = cache.save(&tree, unreadable, space, time);
+            debug!(is_saved = saved.is_ok(), took = ?start.elapsed(), "saved the scan");
+            saved
         }));
     }
 }
@@ -394,9 +425,40 @@ fn start_scan(disk: &'static dyn Disk, root: PathBuf) -> (Arc<SharedTree>, Worke
     let tree = Arc::new(SharedTree::new(Tree::new(&root)));
     let worker = thread::spawn({
         let tree = Arc::clone(&tree);
-        move || disk.scan(&root, &tree)
+        move || {
+            let start = Instant::now();
+            info!(root = %root.display(), "scan started");
+            let result = disk.scan(&root, &tree);
+            log_scan(&root, &tree, &result, start.elapsed());
+            result
+        }
     });
     (tree, worker)
+}
+
+fn log_scan(
+    root: &Path,
+    tree: &SharedTree,
+    result: &Result<Vec<PathBuf>, ScanError>,
+    took: Duration,
+) {
+    let root = root.display();
+    let unreadable = match result {
+        Ok(unreadable) => unreadable,
+        Err(error) => return warn!(%root, ?took, "scan failed: {error}"),
+    };
+    if tree.is_stopped() {
+        return info!(%root, ?took, "scan stopped, as nobody was looking");
+    }
+    let (files, bytes) = {
+        let tree = tree.lock();
+        (tree.files(), tree.size(tree.root()))
+    };
+    let count = unreadable.len();
+    info!(%root, files, bytes, unreadable = count, ?took, "scan finished");
+    for path in unreadable.iter().take(MOST_UNREADABLE_LOGGED) {
+        debug!(path = %path.display(), "couldn't be read");
+    }
 }
 
 /// How many things a finished scan could not read, or why it failed.

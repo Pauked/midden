@@ -35,6 +35,7 @@ fn window(root: &Path) -> Harness<'static, App> {
         choose_folder: || None,
         reveal: |path| fs::write(mark(path), ""),
         trash: |_| Ok(()),
+        log: None,
     });
     app.show(Session::showing(tree));
     let mut harness = Harness::builder()
