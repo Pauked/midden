@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.12
+
+### Added
+
+- `cargo run --example screens` also draws the map coloured by kind of file, and the question before something goes to the Trash
+
 ## 0.0.11
 
 ### Added

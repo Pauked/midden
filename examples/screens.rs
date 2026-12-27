@@ -32,12 +32,23 @@ type Window = Harness<'static, App>;
 /// What to do before a picture, starting from the start screen.
 type Prepare = fn(&mut Window);
 
-const SHOTS: [(&str, Prepare); 5] = [
+const SHOTS: [(&str, Prepare); 7] = [
     ("start", |_| {}),
     ("map", |window| {
         open_afresh(window);
     }),
     ("saved-scan", |window| open(window, "/")),
+    ("kinds", |window| {
+        open_afresh(window);
+        press(window, Modifiers::COMMAND, Key::J);
+        press(window, Modifiers::COMMAND, Key::J);
+    }),
+    ("trash", |window| {
+        open_afresh(window);
+        open(window, "/Users/alex/Developer/lantern");
+        press(window, Modifiers::NONE, Key::ArrowDown);
+        press(window, Modifiers::COMMAND, Key::Backspace);
+    }),
     ("folder", |window| {
         open_afresh(window);
         open(window, "/Users/alex/Developer");
