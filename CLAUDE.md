@@ -11,5 +11,6 @@ Global rules in `~/.claude/CLAUDE.md` apply. Brief: `project/BRIEF.md` (gitignor
 - During a scan, the scanner and the window share one tree (`SharedTree`). Hold its lock briefly, and don't rely on the order of `children` until the scan has sorted it.
 - `Tree` hides how nodes are stored. Read it through its methods, so the storage can change when the scanner needs it to.
 - Written from scratch: read SpaceMonger for how it behaves, but don't copy code or tests from it or its fork.
+- Ask for files, folders and the date through `Disk`, never `std::fs` or the clock directly, or the demo could show something real. `MacDisk` is this Mac; `DemoDisk` is invented (`demo/contents.rs`).
 - Fixtures use made-up names, never real folder names from a disk.
 - Check: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`.

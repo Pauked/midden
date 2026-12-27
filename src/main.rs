@@ -8,6 +8,9 @@ use clap::Parser;
 use eframe::egui;
 use midden::app::{App, Mac};
 use midden::cache::Cache;
+use midden::config::{Config, Environment};
+use midden::demo;
+use midden::disk::MacDisk;
 use midden::settings::Store;
 use midden::volumes;
 
@@ -18,19 +21,20 @@ struct Args {
     /// The folder or disk to look at, instead of picking one in the window. It
     /// is only read, never changed.
     folder: Option<PathBuf>,
+    /// A settings file, needed only for the demo (see the README).
+    #[arg(long)]
+    config: Option<PathBuf>,
 }
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    let home = env::home_dir().context("can't find your home folder")?;
-    let settings = home.join("Library/Application Support/midden/settings.toml");
-    let mut app = App::new(Mac {
-        store: Store::new(settings),
-        scans: Cache::new(home.join("Library/Caches/midden")),
-        home,
-        drives: volumes::drives,
-        reveal,
-        choose_folder: || rfd::FileDialog::new().pick_folder(),
+    let config = match &args.config {
+        Some(path) => Config::load(path)?,
+        None => Config::default(),
+    };
+    let mut app = App::new(match config.environment {
+        Environment::Prod => this_mac()?,
+        Environment::Demo => demo_mac()?,
     });
     if let Some(folder) = &args.folder {
         app.open(folder);
@@ -45,6 +49,26 @@ fn main() -> Result<()> {
     };
     eframe::run_native("midden", options, Box::new(|_| Ok(Box::new(app))))
         .map_err(|error| anyhow!("{error}"))
+}
+
+fn this_mac() -> Result<Mac> {
+    let home = env::home_dir().context("can't find your home folder")?;
+    let settings = home.join("Library/Application Support/midden/settings.toml");
+    Ok(Mac {
+        store: Store::new(settings),
+        scans: Cache::new(home.join("Library/Caches/midden")),
+        home,
+        disk: &MacDisk,
+        drives: volumes::drives,
+        reveal,
+        choose_folder: || rfd::FileDialog::new().pick_folder(),
+    })
+}
+
+fn demo_mac() -> Result<Mac> {
+    let folder = env::temp_dir().join("midden-demo");
+    demo::empty(&folder).context("can't set up the demo")?;
+    Ok(demo::mac(&folder)?)
 }
 
 fn reveal(path: &Path) -> io::Result<()> {

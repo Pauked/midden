@@ -1,6 +1,5 @@
 //! The Go to Folder box: type part of a path or name, pick from what fits.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -8,6 +7,7 @@ use std::time::Duration;
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{Id, Key, Modifiers, TextEdit, Ui};
 
+use crate::disk::Disk;
 use crate::query::{self, Query};
 use crate::tree::SharedTree;
 
@@ -15,6 +15,7 @@ const MOST_SUGGESTIONS: usize = 10;
 
 /// Places to look in besides the disk.
 pub struct Known<'a> {
+    pub disk: &'static dyn Disk,
     pub home: &'a Path,
     /// Drives and favourites.
     pub places: &'a [PathBuf],
@@ -124,7 +125,7 @@ impl GoTo {
             self.suggestions.clear();
             self.chosen = None;
         } else {
-            let has_answer = self.lister.look_in(&query.folder);
+            let has_answer = self.lister.look_in(known.disk, &query.folder);
             if self.lister.is_busy() {
                 ui.ctx().request_repaint_after(Duration::from_millis(30));
             }
@@ -200,7 +201,7 @@ struct Lister {
 
 impl Lister {
     /// Asks for `folder` unless it is known. `true` when an answer has arrived.
-    fn look_in(&mut self, folder: &Path) -> bool {
+    fn look_in(&mut self, disk: &'static dyn Disk, folder: &Path) -> bool {
         let done = self.worker.take_if(|(_, worker)| worker.is_finished());
         let has_answer = done.is_some();
         if let Some((folder, worker)) = done {
@@ -214,7 +215,7 @@ impl Lister {
             let path = folder.to_owned();
             let worker = thread::spawn({
                 let path = path.clone();
-                move || folders_in(&path)
+                move || disk.folders_in(&path)
             });
             self.worker = Some((path, worker));
         }
@@ -231,15 +232,4 @@ impl Lister {
             _ => &[],
         }
     }
-}
-
-fn folders_in(folder: &Path) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(folder) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect()
 }

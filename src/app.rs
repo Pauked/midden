@@ -1,7 +1,6 @@
 //! Moves between the start screen and the map, and remembers the settings.
 
 use std::collections::HashMap;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -10,6 +9,7 @@ use eframe::egui::{Id, Modal, Popup, Ui, ViewportCommand};
 
 use crate::about;
 use crate::cache::Cache;
+use crate::disk::Disk;
 use crate::goto::{GoTo, Known};
 use crate::keys::{self, Command, Listen};
 use crate::session::{self, Session};
@@ -28,6 +28,7 @@ pub struct Mac {
     pub store: Store,
     /// Where the latest scans are kept.
     pub scans: Cache,
+    pub disk: &'static dyn Disk,
     pub drives: fn() -> Vec<Drive>,
     /// Asks for a folder with the usual window.
     pub choose_folder: fn() -> Option<PathBuf>,
@@ -105,17 +106,16 @@ impl App {
     /// Goes to a folder: straight there if it is in the scan on show, and with a
     /// new scan if not.
     pub fn open(&mut self, path: &Path) {
-        let folder = match fs::canonicalize(path) {
-            Ok(folder) if folder.is_dir() => folder,
-            Ok(_) => return self.fail(format!("{} isn't a folder", path.display())),
-            Err(error) => return self.fail(format!("can't open {}: {error}", path.display())),
+        let folder = match self.mac.disk.find(path) {
+            Ok(folder) => folder,
+            Err(problem) => return self.fail(problem),
         };
         let session = self.session.as_mut();
         if session.is_some_and(|session| session.show(&folder)) {
             self.screen = Screen::Map;
             self.problem = None;
         } else {
-            self.show(Session::open(folder, self.mac.scans.clone()));
+            self.show(Session::open(folder, self.mac.scans.clone(), self.mac.disk));
         }
     }
 
@@ -130,10 +130,11 @@ impl App {
 
     fn reveal(&mut self, path: &Path) {
         // A saved scan can be out of date.
-        let shown = match fs::symlink_metadata(path) {
-            Ok(_) => (self.mac.reveal)(path)
-                .map_err(|error| format!("can't show {}: {error}", path.display())),
-            Err(_) => Err(format!("{} isn't there any more", path.display())),
+        let shown = if self.mac.disk.holds(path) {
+            (self.mac.reveal)(path)
+                .map_err(|error| format!("can't show {}: {error}", path.display()))
+        } else {
+            Err(format!("{} isn't there any more", path.display()))
         };
         if let (Err(problem), Some(session)) = (shown, &mut self.session) {
             session.show_problem(problem);
@@ -271,6 +272,7 @@ impl App {
             drives: &self.drives,
             known: Known {
                 home: &self.mac.home,
+                disk: self.mac.disk,
                 places: &start::places(&self.drives, &self.settings.favourites),
                 scan: self.session.as_ref().map(Session::tree),
             },
@@ -306,6 +308,7 @@ impl App {
     fn draw_go_to(&mut self, ui: &Ui) -> Option<Action> {
         let known = Known {
             home: &self.mac.home,
+            disk: self.mac.disk,
             places: &start::places(&self.drives, &self.settings.favourites),
             scan: self.session.as_ref().map(Session::tree),
         };
@@ -328,11 +331,12 @@ impl App {
             self.drives = (self.mac.drives)();
             self.drives_time = Some(time);
             let places = start::places(&self.drives, &self.settings.favourites);
+            let now = self.mac.disk.now();
             self.scanned = places
                 .into_iter()
                 .filter_map(|place| {
                     let time = self.mac.scans.saved_at(&place)?;
-                    Some((place, format!("scanned {}", session::date(time))))
+                    Some((place, format!("scanned {}", session::date(time, now))))
                 })
                 .collect();
         }

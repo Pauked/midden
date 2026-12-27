@@ -12,6 +12,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use midden::app::{App, Mac};
 use midden::cache::Cache;
+use midden::disk::MacDisk;
 use midden::session::Session;
 use midden::settings::{Settings, Store};
 use midden::tree::Tree;
@@ -36,6 +37,7 @@ fn mac(home: &Path, store: Store) -> Mac {
         home: home.to_owned(),
         store,
         scans: Cache::default(),
+        disk: &MacDisk,
         drives: || vec![photos()],
         choose_folder: || None,
         reveal: |_| Ok(()),

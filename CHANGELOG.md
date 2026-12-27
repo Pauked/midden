@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.7
+
+### Added
+
+- A demo: `midden --config <file>` with `environment = "demo"` shows an invented Mac, for screenshots and for showing people. It can't open, list or reveal anything real
+- `cargo run --example screens` draws the demo's screens as pictures, the same every run
+
+### Changed
+
+- A saved scan's date is when the scan finished, not when its file was written
+
 ## 0.0.6
 
 ### Added

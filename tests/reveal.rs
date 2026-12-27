@@ -9,6 +9,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use midden::app::{App, Mac};
 use midden::cache::Cache;
+use midden::disk::MacDisk;
 use midden::session::Session;
 use midden::settings::Store;
 use midden::tree::Tree;
@@ -28,6 +29,7 @@ fn window(root: &Path) -> Harness<'static, App> {
         home: PathBuf::from("/Users/sam"),
         store: Store::default(),
         scans: Cache::default(),
+        disk: &MacDisk,
         drives: Vec::new,
         choose_folder: || None,
         reveal: |path| fs::write(mark(path), ""),

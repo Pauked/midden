@@ -1,0 +1,64 @@
+//! Everything midden asks of a disk, and of the clock. The demo has its own, so
+//! nothing real can get into a screenshot.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use crate::scan::{self, ScanError};
+use crate::tree::SharedTree;
+use crate::volumes;
+
+pub trait Disk: Sync {
+    /// The full path of a folder, or why it can't be opened.
+    fn find(&self, path: &Path) -> Result<PathBuf, String>;
+    /// Whether a file or folder is still there.
+    fn holds(&self, path: &Path) -> bool;
+    /// The names of the folders directly inside one.
+    fn folders_in(&self, folder: &Path) -> Vec<String>;
+    /// What to call a drive or folder.
+    fn name(&self, path: &Path) -> String;
+    /// Adds everything in `root` to `tree`. Returns what could not be read.
+    fn scan(&self, root: &Path, tree: &SharedTree) -> Result<Vec<PathBuf>, ScanError>;
+    fn now(&self) -> SystemTime;
+}
+
+/// The disks of the Mac this is running on.
+pub struct MacDisk;
+
+impl Disk for MacDisk {
+    fn find(&self, path: &Path) -> Result<PathBuf, String> {
+        match fs::canonicalize(path) {
+            Ok(folder) if folder.is_dir() => Ok(folder),
+            Ok(_) => Err(format!("{} isn't a folder", path.display())),
+            Err(error) => Err(format!("can't open {}: {error}", path.display())),
+        }
+    }
+
+    fn holds(&self, path: &Path) -> bool {
+        fs::symlink_metadata(path).is_ok()
+    }
+
+    fn folders_in(&self, folder: &Path) -> Vec<String> {
+        let Ok(entries) = fs::read_dir(folder) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect()
+    }
+
+    fn name(&self, path: &Path) -> String {
+        volumes::name(path)
+    }
+
+    fn scan(&self, root: &Path, tree: &SharedTree) -> Result<Vec<PathBuf>, ScanError> {
+        scan::scan(root, tree)
+    }
+
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
+}

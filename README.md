@@ -59,6 +59,29 @@ The latest scan of each of the last ten folders is kept in
 `~/Library/Caches/midden`, to show again without waiting. These files hold the
 names of your files, so only you can read them. They can be deleted at any time.
 
+## Demo
+
+An invented Mac, for screenshots and for showing people:
+
+```sh
+midden --config midden.demo.toml
+```
+
+- The config file is one line: `environment = "demo"`. midden needs no config
+  file otherwise (`config.example.toml`).
+- Its two disks exist only in memory and its date is always 2 November 2026.
+  It can't open, list or reveal anything real.
+- It opens with a scan saved two days before, and a new scan takes about two
+  seconds, so the map can be seen filling in.
+- Its settings and saved scans go in a `midden-demo` temporary folder, emptied
+  each time it starts.
+
+To draw its screens as `<dir>/<shot>/midden.png`, the same every run:
+
+```sh
+cargo run --release --example screens -- --config midden.demo.toml --out-dir <dir>
+```
+
 ## Docs
 
 | Doc | Covers |

@@ -1,0 +1,6 @@
+# Copy to config.toml if you need one: midden runs without it.
+#
+#   midden --config config.toml
+
+# "prod" (default) shows this Mac. "demo" shows an invented one, for screenshots.
+environment = "prod"

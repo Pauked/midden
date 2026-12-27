@@ -60,8 +60,8 @@ impl Cache {
         })
     }
 
-    /// Keeps a finished scan in place of the last one of the same folder.
-    pub fn save(&self, tree: &SharedTree, unreadable: usize) -> io::Result<()> {
+    /// Keeps a scan finished at `time` in place of the last one of the same folder.
+    pub fn save(&self, tree: &SharedTree, unreadable: usize, time: SystemTime) -> io::Result<()> {
         let (root, bytes) = {
             let tree = tree.lock();
             (tree.path(tree.root()), encode(&tree, unreadable)?)
@@ -75,13 +75,14 @@ impl Cache {
             .create(folder)?;
         // Written beside it and moved into place, so a crash can't leave half.
         let unfinished = file.with_extension("new");
-        OpenOptions::new()
+        let mut writer = OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(true)
             .mode(0o600)
-            .open(&unfinished)?
-            .write_all(&bytes)?;
+            .open(&unfinished)?;
+        writer.write_all(&bytes)?;
+        writer.set_modified(time)?;
         fs::rename(&unfinished, &file)?;
         forget_oldest(folder)
     }
@@ -173,7 +174,7 @@ fn take<const N: usize>(rest: &mut &[u8]) -> Option<[u8; N]> {
 }
 
 /// FNV-1a: short, and the same in every version, unlike the standard library's.
-fn checksum(bytes: &[u8]) -> u64 {
+pub fn checksum(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |sum, &byte| {
         (sum ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
     })

@@ -9,11 +9,11 @@ use chrono::{DateTime, Datelike, Local};
 use eframe::egui::Ui;
 
 use crate::cache::{Cache, Saved};
+use crate::disk::{Disk, MacDisk};
 use crate::keys::Command;
-use crate::scan::{self, ScanError};
+use crate::scan::ScanError;
 use crate::settings::Settings;
 use crate::tree::{SharedTree, Tree};
-use crate::volumes;
 use crate::window::{self, News, Window, Wish};
 
 /// A running scan, which ends with what it could not read.
@@ -23,6 +23,7 @@ pub struct Session {
     root: PathBuf,
     name: String,
     cache: Cache,
+    disk: &'static dyn Disk,
     tree: Arc<SharedTree>,
     window: Window,
     work: Option<Work>,
@@ -65,56 +66,55 @@ impl Drop for Session {
 impl Session {
     /// Shows the last scan of `root` if there is one, and scans it if not.
     #[must_use]
-    pub fn open(root: PathBuf, cache: Cache) -> Self {
+    pub fn open(root: PathBuf, cache: Cache, disk: &'static dyn Disk) -> Self {
         if cache.saved_at(&root).is_none() {
-            return Self::scan(root, cache);
+            return Self::scan(root, cache, disk);
         }
         let loader = thread::spawn({
             let (root, cache) = (root.clone(), cache.clone());
             move || cache.load(&root)
         });
-        let mut session = Self::with(root.clone(), Arc::new(SharedTree::new(Tree::new(root))));
-        session.cache = cache;
-        session.work = Some(Work::Load(loader));
-        session
+        let tree = Arc::new(SharedTree::new(Tree::new(root)));
+        Self::with(tree, Some(Work::Load(loader)), cache, disk)
     }
 
-    fn scan(root: PathBuf, cache: Cache) -> Self {
-        let (tree, worker) = start_scan(&root);
-        let mut session = Self::watching(tree, worker);
-        session.cache = cache;
-        session
+    fn scan(root: PathBuf, cache: Cache, disk: &'static dyn Disk) -> Self {
+        let (tree, worker) = start_scan(disk, root);
+        Self::with(tree, Some(Work::Scan(worker)), cache, disk)
     }
 
     /// Shows a tree while `worker` adds to it.
     #[must_use]
     pub fn watching(tree: Arc<SharedTree>, worker: Worker) -> Self {
-        let (root, window) = {
-            let tree = tree.lock();
-            (tree.path(tree.root()), Window::new(&tree, true))
-        };
-        let mut session = Self::with(root, tree);
-        session.window = window;
-        session.work = Some(Work::Scan(worker));
-        session
+        Self::with(tree, Some(Work::Scan(worker)), Cache::default(), &MacDisk)
     }
 
     /// Shows a finished tree.
     #[must_use]
     pub fn showing(tree: Tree) -> Self {
-        let root = tree.path(tree.root());
-        Self::with(root, Arc::new(SharedTree::new(tree)))
+        let tree = Arc::new(SharedTree::new(tree));
+        Self::with(tree, None, Cache::default(), &MacDisk)
     }
 
-    fn with(root: PathBuf, tree: Arc<SharedTree>) -> Self {
-        let window = Window::new(&tree.lock(), false);
+    fn with(
+        tree: Arc<SharedTree>,
+        work: Option<Work>,
+        cache: Cache,
+        disk: &'static dyn Disk,
+    ) -> Self {
+        let is_scanning = matches!(work, Some(Work::Scan(_)));
+        let (root, window) = {
+            let tree = tree.lock();
+            (tree.path(tree.root()), Window::new(&tree, is_scanning))
+        };
         Self {
-            name: volumes::name(&root),
+            name: disk.name(&root),
             root,
-            cache: Cache::default(),
+            disk,
+            cache,
             tree,
             window,
-            work: None,
+            work,
             saving: None,
             scanned_at: None,
             is_saved_one: false,
@@ -184,7 +184,7 @@ impl Session {
     /// Scans again, leaving the map as it is until that is done.
     pub fn refresh(&mut self) {
         if self.work.is_none() {
-            let (tree, worker) = start_scan(&self.root);
+            let (tree, worker) = start_scan(self.disk, self.root.clone());
             self.work = Some(Work::Refresh(tree, worker));
             self.problem = None;
         }
@@ -210,7 +210,10 @@ impl Session {
                 None => "Click to refresh.",
                 Some(_) => "Refreshing now.",
             };
-            format!("Showing a saved scan from {}. {next}", date(time))
+            format!(
+                "Showing a saved scan from {}. {next}",
+                date(time, self.disk.now())
+            )
         });
         let progress = self.work.as_ref().map(|work| match work {
             Work::Scan(_) => window::found("Scanning", &self.tree.lock()),
@@ -219,7 +222,7 @@ impl Session {
         });
         let scanned = self
             .scanned_at
-            .map(|time| format!("scanned {}", date(time)));
+            .map(|time| format!("scanned {}", date(time, self.disk.now())));
         News {
             name: self.name.clone(),
             scanned: scanned.unwrap_or_default(),
@@ -242,7 +245,6 @@ impl Session {
             Some(Work::Scan(worker)) => {
                 let unreadable = result(worker)?;
                 self.window.finish(unreadable);
-                self.scanned_at = Some(SystemTime::now());
                 self.save(unreadable);
             }
             Some(Work::Load(loader)) => match loader.join().ok().flatten() {
@@ -251,12 +253,11 @@ impl Session {
                     self.scanned_at = Some(saved.time);
                     self.is_saved_one = true;
                 }
-                None => *self = Self::scan(self.root.clone(), self.cache.clone()),
+                None => *self = Self::scan(self.root.clone(), self.cache.clone(), self.disk),
             },
             Some(Work::Refresh(tree, worker)) => match result(worker) {
                 Ok(unreadable) => {
                     self.replace_tree(tree, unreadable);
-                    self.scanned_at = Some(SystemTime::now());
                     self.is_saved_one = false;
                     self.save(unreadable);
                 }
@@ -273,17 +274,20 @@ impl Session {
         self.tree = tree;
     }
 
+    /// Notes the time of a scan that has just finished, and saves it.
     fn save(&mut self, unreadable: usize) {
         let (cache, tree) = (self.cache.clone(), Arc::clone(&self.tree));
-        self.saving = Some(thread::spawn(move || cache.save(&tree, unreadable)));
+        let time = self.disk.now();
+        self.scanned_at = Some(time);
+        self.saving = Some(thread::spawn(move || cache.save(&tree, unreadable, time)));
     }
 }
 
-fn start_scan(root: &Path) -> (Arc<SharedTree>, Worker) {
-    let tree = Arc::new(SharedTree::new(Tree::new(root)));
+fn start_scan(disk: &'static dyn Disk, root: PathBuf) -> (Arc<SharedTree>, Worker) {
+    let tree = Arc::new(SharedTree::new(Tree::new(&root)));
     let worker = thread::spawn({
-        let (root, tree) = (root.to_owned(), Arc::clone(&tree));
-        move || scan::scan(&root, &tree)
+        let tree = Arc::clone(&tree);
+        move || disk.scan(&root, &tree)
     });
     (tree, worker)
 }
@@ -301,11 +305,11 @@ fn stopped() -> std::io::Error {
     std::io::Error::other("the work stopped unexpectedly")
 }
 
-/// `27 December, 14:10`, with the year if it is not this one.
+/// `27 December, 14:10`, with the year if it is not the same as `now`.
 #[must_use]
-pub fn date(time: SystemTime) -> String {
-    let time: DateTime<Local> = time.into();
-    let format = if time.year() == Local::now().year() {
+pub fn date(time: SystemTime, now: SystemTime) -> String {
+    let [time, now]: [DateTime<Local>; 2] = [time, now].map(Into::into);
+    let format = if time.year() == now.year() {
         "%-d %B, %H:%M"
     } else {
         "%-d %B %Y, %H:%M"

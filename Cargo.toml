@@ -1,6 +1,6 @@
 [package]
 name = "midden"
-version = "0.0.6"
+version = "0.0.7"
 edition = "2024"
 description = "See what is filling a disk, as one picture"
 license = "MIT"
@@ -23,4 +23,5 @@ debug = "line-tables-only"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38.1", features = ["wgpu", "eframe"] }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 tempfile = "3.27.0"
