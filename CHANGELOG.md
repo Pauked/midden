@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.4
+
+### Added
+
+- A start screen with your drives, how full each one is, and your favourites. Nothing is scanned until you pick something
+- Go to Folder (`Shift-Command-G`): type a path or part of a name and pick from what fits. It searches the scan on show too, and goes straight to a folder that is already in it
+- `Choose Folder…` (`Command-O`), and dropping a folder on the window
+- Favourites, kept between runs along with whether the list is shown and how wide it is
+
+### Changed
+
+- The folder on the command line is optional
+- Opening something else stops the scan that was running
+
 ## 0.0.3
 
 ### Added

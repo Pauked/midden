@@ -2,7 +2,8 @@
 
 use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering as Atomic};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// A file or folder in a [`Tree`].
@@ -159,6 +160,23 @@ impl Tree {
         nodes.iter().map(|&node| self.name(node)).collect()
     }
 
+    /// The folder at a path on the disk, if it has been found.
+    #[must_use]
+    pub fn folder_at(&self, path: &Path) -> Option<NodeId> {
+        let below = path.strip_prefix(self.name(self.root())).ok()?;
+        below.iter().try_fold(self.root(), |folder, name| {
+            let mut inside = self.children(folder).iter().copied();
+            inside.find(|&node| self.is_folder(node) && self.name(node) == name)
+        })
+    }
+
+    /// Every folder below the root.
+    pub fn folders(&self) -> impl Iterator<Item = NodeId> {
+        (1..self.nodes.len())
+            .map(NodeId)
+            .filter(|&id| self.is_folder(id))
+    }
+
     /// The item directly inside `folder` that is `id`, or that holds it.
     #[must_use]
     pub fn item_holding(&self, folder: NodeId, id: NodeId) -> Option<NodeId> {
@@ -175,16 +193,32 @@ impl Tree {
 
 /// A tree that one thread adds to while another shows it.
 #[derive(Debug)]
-pub struct SharedTree(Mutex<Tree>);
+pub struct SharedTree {
+    tree: Mutex<Tree>,
+    is_stopped: AtomicBool,
+}
 
 impl SharedTree {
     #[must_use]
     pub fn new(tree: Tree) -> Self {
-        Self(Mutex::new(tree))
+        Self {
+            tree: Mutex::new(tree),
+            is_stopped: AtomicBool::new(false),
+        }
     }
 
     /// Hold this only briefly: the other thread is kept waiting.
     pub fn lock(&self) -> MutexGuard<'_, Tree> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.tree.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Tells the thread that is adding to it that nobody is watching any more.
+    pub fn stop(&self) {
+        self.is_stopped.store(true, Atomic::Relaxed);
+    }
+
+    #[must_use]
+    pub fn is_stopped(&self) -> bool {
+        self.is_stopped.load(Atomic::Relaxed)
     }
 }

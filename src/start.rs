@@ -1,0 +1,156 @@
+//! The first screen: somewhere to type, the drives, and the favourites.
+
+use std::path::{Path, PathBuf};
+
+use eframe::egui::{
+    Align2, CentralPanel, Response, RichText, ScrollArea, Sense, TextStyle, Ui, UiBuilder,
+    WidgetInfo, accesskit::Role, pos2, vec2,
+};
+
+use crate::goto::{GoTo, Known, shorten};
+use crate::settings::Settings;
+use crate::size;
+use crate::volumes::{Drive, is_connected};
+
+const WIDTH: f32 = 560.0;
+
+/// What was picked on the start screen.
+pub enum Choice {
+    Open(PathBuf),
+    ChooseFolder,
+    Back,
+}
+
+pub struct Start<'a> {
+    pub drives: &'a [Drive],
+    pub known: Known<'a>,
+    pub problem: Option<&'a str>,
+}
+
+impl Start<'_> {
+    pub fn draw(&self, ui: &mut Ui, go_to: &mut GoTo, settings: &mut Settings) -> Option<Choice> {
+        CentralPanel::default()
+            .show(ui, |ui| {
+                ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        let room = ui.available_rect_before_wrap();
+                        let width = (room.width() - 32.0).min(WIDTH);
+                        let column = room.with_min_x(room.center().x - width / 2.0);
+                        let column = column.with_max_x(column.left() + width);
+                        let column = UiBuilder::new().max_rect(column);
+                        ui.scope_builder(column, |ui| self.column(ui, go_to, settings))
+                            .inner
+                    })
+                    .inner
+            })
+            .inner
+    }
+
+    fn column(&self, ui: &mut Ui, go_to: &mut GoTo, settings: &mut Settings) -> Option<Choice> {
+        ui.add_space(24.0);
+        ui.heading("What is filling your disk?");
+        ui.add_space(8.0);
+        if let Some(problem) = self.problem {
+            ui.colored_label(ui.visuals().error_fg_color, problem);
+        }
+        let mut choice = go_to.draw(ui, &self.known).map(Choice::Open);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if ui.button("Choose Folder…").clicked() {
+                choice = Some(Choice::ChooseFolder);
+            }
+            if self.known.scan.is_some() && ui.button("Back to Map").clicked() {
+                choice = Some(Choice::Back);
+            }
+        });
+
+        title(ui, "Drives");
+        for drive in self.drives {
+            if draw_drive(ui, drive).clicked() {
+                choice = Some(Choice::Open(drive.path.clone()));
+            }
+        }
+
+        title(ui, "Favourites");
+        if settings.favourites.is_empty() {
+            ui.weak("Open a folder and press Favourite to keep it here.");
+        }
+        let mut removed = None;
+        for path in &settings.favourites {
+            ui.horizontal(|ui| {
+                let label = shorten(path, self.known.home);
+                let is_there = is_connected(path, self.drives);
+                let open = ui.add_enabled(is_there, eframe::egui::Button::new(label));
+                if open
+                    .on_disabled_hover_text("Its drive isn't connected")
+                    .clicked()
+                {
+                    choice = Some(Choice::Open(path.clone()));
+                }
+                if ui.small_button("Remove").clicked() {
+                    removed = Some(path.clone());
+                }
+            });
+        }
+        if let Some(path) = removed {
+            settings.toggle_favourite(&path);
+        }
+        choice
+    }
+}
+
+fn title(ui: &mut Ui, text: &str) {
+    ui.add_space(20.0);
+    ui.label(RichText::new(text).strong());
+    ui.add_space(4.0);
+}
+
+/// The drive's name and free space, over a bar of how full it is.
+fn draw_drive(ui: &mut Ui, drive: &Drive) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+    let room = format!(
+        "{} free of {}",
+        size::format(drive.free),
+        size::format(drive.total)
+    );
+    response
+        .widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{}, {room}", drive.name)));
+    let look = ui.style().interact(&response);
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 4.0, look.weak_bg_fill);
+    let font = TextStyle::Body.resolve(ui.style());
+    let line = rect.top() + 13.0;
+    let (left, right) = (rect.left() + 10.0, rect.right() - 10.0);
+    let colour = look.text_color();
+    painter.text(
+        pos2(left, line),
+        Align2::LEFT_CENTER,
+        &drive.name,
+        font.clone(),
+        colour,
+    );
+    painter.text(pos2(right, line), Align2::RIGHT_CENTER, room, font, colour);
+
+    let bar = rect.shrink2(vec2(10.0, 0.0));
+    let bar = bar
+        .with_min_y(rect.bottom() - 13.0)
+        .with_max_y(rect.bottom() - 6.0);
+    let used = drive.total.saturating_sub(drive.free) as f32 / drive.total.max(1) as f32;
+    painter.rect_filled(bar, 2.0, ui.visuals().extreme_bg_color);
+    painter.rect_filled(
+        bar.with_max_x(bar.left() + bar.width() * used),
+        2.0,
+        ui.visuals().selection.bg_fill,
+    );
+    response
+}
+
+/// Drives and favourites, for the Go to Folder box to search.
+pub fn places(drives: &[Drive], favourites: &[PathBuf]) -> Vec<PathBuf> {
+    let connected = |path: &&PathBuf| is_connected(Path::new(path), drives);
+    let favourites = favourites.iter().filter(connected).cloned();
+    favourites
+        .chain(drives.iter().map(|drive| drive.path.clone()))
+        .collect()
+}

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::thread;
 
@@ -6,8 +6,11 @@ use eframe::egui::accesskit::Toggled;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use midden::app::App;
+use midden::app::{App, Mac};
+use midden::session::Session;
+use midden::settings::Store;
 use midden::tree::{SharedTree, Tree};
+use midden::volumes::Drive;
 
 /// One folder filling the whole map, holding two files, beside a file too
 /// small to draw.
@@ -22,7 +25,30 @@ fn films() -> Tree {
 }
 
 fn harness() -> Harness<'static, App> {
-    window(App::showing(films()))
+    window(showing(Session::showing(films())))
+}
+
+/// A made-up Mac with one drive plugged in.
+fn mac(home: &Path) -> Mac {
+    Mac {
+        home: home.to_owned(),
+        store: Store::default(),
+        drives: || {
+            vec![Drive {
+                name: "Photos".to_owned(),
+                path: "/Volumes/Photos".into(),
+                total: 4_000_000_000,
+                free: 1_000_000_000,
+            }]
+        },
+        choose_folder: || None,
+    }
+}
+
+fn showing(session: Session) -> App {
+    let mut app = App::new(mac(Path::new("/Users/sam")));
+    app.show(session);
+    app
 }
 
 fn window(app: App) -> Harness<'static, App> {
@@ -61,13 +87,13 @@ const FILMS_TITLE: Pos2 = pos2(300.0, 34.0);
 fn double_clicking_a_folder_zooms_in_and_escape_zooms_out() {
     let mut harness = harness();
     click(&mut harness, FILMS_TITLE);
-    assert_eq!(harness.state().folder(), PathBuf::from("/disk"));
+    assert_eq!(harness.state().folder(), Some(PathBuf::from("/disk")));
     click(&mut harness, FILMS_TITLE);
-    assert_eq!(harness.state().folder(), PathBuf::from("/disk/films"));
+    assert_eq!(harness.state().folder(), Some(PathBuf::from("/disk/films")));
 
     harness.key_press(Key::Escape);
     harness.step();
-    assert_eq!(harness.state().folder(), PathBuf::from("/disk"));
+    assert_eq!(harness.state().folder(), Some(PathBuf::from("/disk")));
 }
 
 #[test]
@@ -77,12 +103,12 @@ fn the_buttons_zoom_the_selected_folder() {
     harness.get_by_label("Zoom In").click();
     harness.step();
     harness.step();
-    assert_eq!(harness.state().folder(), PathBuf::from("/disk/films"));
+    assert_eq!(harness.state().folder(), Some(PathBuf::from("/disk/films")));
 
     harness.get_by_label("Zoom Full").click();
     harness.step();
     harness.step();
-    assert_eq!(harness.state().folder(), PathBuf::from("/disk"));
+    assert_eq!(harness.state().folder(), Some(PathBuf::from("/disk")));
 }
 
 #[test]
@@ -105,14 +131,14 @@ fn the_map_fills_in_during_a_scan_and_keeps_its_place_when_it_ends() {
         let _ = finished.recv();
         Ok(Vec::new())
     });
-    let mut harness = window(App::watching(Arc::clone(&tree), scan));
+    let mut harness = window(showing(Session::watching(Arc::clone(&tree), scan)));
     let scanning = "Scanning: 3 files, 4.0 MB";
     assert!(harness.query_by_label(scanning).is_some());
 
     // The map can be zoomed before the scan ends.
     click(&mut harness, FILMS_TITLE);
     click(&mut harness, FILMS_TITLE);
-    let films = PathBuf::from("/disk/films");
+    let films = Some(PathBuf::from("/disk/films"));
     assert_eq!(harness.state().folder(), films);
 
     // A much bigger file takes over the left of the map within a second or so.
@@ -197,10 +223,10 @@ fn clicking_a_row_selects_it_and_double_clicking_a_folder_opens_it() {
     click_row(&mut harness, "films, 4.0 MB");
     assert!(is_marked(&harness, "films, 4.0 MB"));
     assert!(!is_marked(&harness, "note, 5 bytes"));
-    assert_eq!(harness.state().folder(), PathBuf::from("/disk"));
+    assert_eq!(harness.state().folder(), Some(PathBuf::from("/disk")));
 
     click_row(&mut harness, "films, 4.0 MB");
-    assert_eq!(harness.state().folder(), PathBuf::from("/disk/films"));
+    assert_eq!(harness.state().folder(), Some(PathBuf::from("/disk/films")));
 }
 
 #[test]
@@ -208,7 +234,7 @@ fn double_clicking_a_file_in_the_list_stays_put() {
     let mut harness = harness();
     click_row(&mut harness, "note, 5 bytes");
     click_row(&mut harness, "note, 5 bytes");
-    assert_eq!(harness.state().folder(), PathBuf::from("/disk"));
+    assert_eq!(harness.state().folder(), Some(PathBuf::from("/disk")));
     assert!(is_marked(&harness, "note, 5 bytes"));
 }
 
@@ -228,7 +254,7 @@ fn selecting_a_block_scrolls_the_list_to_its_row() {
         let top = tree.top();
         tree.add_file(top, format!("file {number:02}"), 1_000_000);
     }
-    let mut harness = window(App::showing(tree));
+    let mut harness = window(showing(Session::showing(tree)));
     assert!(harness.query_by_label("file 00, 1.0 MB").is_some());
     assert!(harness.query_by_label("file 39, 1.0 MB").is_none());
 

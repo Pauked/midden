@@ -129,3 +129,14 @@ fn finds_every_file_in_a_very_full_folder() -> TestResult {
     assert!(names.contains(OsStr::new(&format!("{:0>200}", 2999))));
     Ok(())
 }
+
+#[test]
+fn stops_early_when_nobody_is_watching() -> TestResult {
+    let disk = tempdir()?;
+    fs::write(disk.path().join("file"), vec![1; 10_000])?;
+    let shared = SharedTree::new(Tree::new(disk.path()));
+    shared.stop();
+    scan::scan(disk.path(), &shared)?;
+    assert_eq!(shared.lock().files(), 0);
+    Ok(())
+}

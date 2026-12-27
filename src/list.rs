@@ -6,8 +6,8 @@ use eframe::egui::{
     WidgetInfo, WidgetText, accesskit::Role, pos2, vec2,
 };
 
-use crate::app::REDRAW_EVERY;
 use crate::map;
+use crate::session::REDRAW_EVERY;
 use crate::size;
 use crate::tree::{NodeId, Tree};
 use crate::view::View;

@@ -28,7 +28,7 @@ pub struct ScanError {
 
 /// Adds `root` and everything below it on the same volume to `tree`, then sorts
 /// it. Returns the files and folders that could not be read, so are missing
-/// from the sizes.
+/// from the sizes. Ends early if the tree is stopped.
 ///
 /// Sizes are the space
 /// used on disk; symbolic links are not followed, and a file with several hard
@@ -113,7 +113,7 @@ impl Collector<'_> {
     fn collect(mut self, found: &Receiver<Found>) -> io::Result<Vec<PathBuf>> {
         let top = self.tree.lock().top();
         self.look_in(self.root.to_owned(), top)?;
-        while self.waiting > 0 {
+        while self.waiting > 0 && !self.tree.is_stopped() {
             let Found { job, listing } = found.recv().map_err(io::Error::other)?;
             self.waiting -= 1;
             match listing {

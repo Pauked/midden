@@ -58,7 +58,7 @@ impl View {
         self.show(tree.root());
     }
 
-    fn show(&mut self, folder: NodeId) {
+    pub fn show(&mut self, folder: NodeId) {
         self.folder = folder;
         self.selected = None;
     }

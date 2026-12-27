@@ -1,6 +1,6 @@
 [package]
 name = "midden"
-version = "0.0.3"
+version = "0.0.4"
 edition = "2024"
 description = "See what is filling a disk, as one picture"
 license = "MIT"
@@ -11,7 +11,10 @@ anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "accesskit"] }
 libc = "0.2.192"
+rfd = { version = "0.18.0", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.24"
+toml = "1.2.3"
 
 [profile.dev]
 # Line tables keep backtraces readable; full debug info makes target/ huge.

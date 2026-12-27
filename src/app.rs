@@ -1,283 +1,260 @@
-//! The window: a row of buttons, the map, a list of the folder on show, and a
-//! line about what is under the pointer.
+//! Moves between the start screen and the map, and remembers the settings.
 
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::thread::{self, JoinHandle};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use eframe::egui::{self, Key, Sense, Ui};
+use eframe::egui::{Id, Key, KeyboardShortcut, Modal, Modifiers, Ui};
 
-use crate::layout::{self, Block, Rect, Style};
-use crate::list::{List, Pointer};
-use crate::map::{self, Screen};
-use crate::scan::{self, ScanError};
-use crate::size;
-use crate::tree::{NodeId, SharedTree, Tree};
-use crate::view::View;
+use crate::goto::{GoTo, Known};
+use crate::session::{Session, Wish};
+use crate::settings::{Settings, Store};
+use crate::start::{self, Choice, Start};
+use crate::volumes::Drive;
 
-/// Seconds between redrawings of the map and list during a scan. Things move as sizes
-/// change, so more often is harder to follow.
-pub(crate) const REDRAW_EVERY: f64 = 1.0;
+const GO_TO_FOLDER: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::G);
+const CHOOSE_FOLDER: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
+/// Seconds between looking for drives that were plugged in or removed.
+const LOOK_FOR_DRIVES_EVERY: f64 = 2.0;
 
-/// A running scan, which ends with what it could not read.
-pub type Worker = JoinHandle<Result<Vec<PathBuf>, ScanError>>;
+/// What the app gets from the Mac it runs on.
+pub struct Mac {
+    pub home: PathBuf,
+    pub store: Store,
+    pub drives: fn() -> Vec<Drive>,
+    /// Asks for a folder with the usual window.
+    pub choose_folder: fn() -> Option<PathBuf>,
+}
 
 pub struct App {
-    tree: Arc<SharedTree>,
-    worker: Option<Worker>,
-    failure: Option<String>,
-    window: Window,
+    mac: Mac,
+    settings: Settings,
+    saved: Settings,
+    session: Option<Session>,
+    screen: Screen,
+    go_to: GoTo,
+    drives: Vec<Drive>,
+    drives_time: Option<f64>,
+    problem: Option<String>,
 }
 
-struct Window {
-    view: View,
-    is_scanning: bool,
-    unreadable: usize,
-    laid_out: Option<LaidOut>,
-    list: List,
-    shows_list: bool,
-    hovered: Option<NodeId>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    Start,
+    Map,
+    /// The Go to Folder box, in front of the map.
+    GoToFolder,
 }
 
-/// The blocks for one folder at one window size, kept until either changes or,
-/// during a scan, for [`REDRAW_EVERY`].
-struct LaidOut {
-    folder: NodeId,
-    area: Rect,
-    style: Style,
-    blocks: Vec<Block>,
-    time: f64,
+enum Action {
+    Open(PathBuf),
+    ChooseFolder,
+    Show(Screen),
 }
 
 impl App {
-    /// Starts scanning `root` in the background.
+    /// Opens on the start screen. Nothing is scanned until something is picked.
     #[must_use]
-    pub fn new(root: PathBuf) -> Self {
-        let tree = Arc::new(SharedTree::new(Tree::new(&root)));
-        let worker = thread::spawn({
-            let tree = Arc::clone(&tree);
-            move || scan::scan(&root, &tree)
-        });
-        Self::watching(tree, worker)
-    }
-
-    /// Shows a tree while `worker` adds to it.
-    #[must_use]
-    pub fn watching(tree: Arc<SharedTree>, worker: Worker) -> Self {
-        let window = Window::new(&tree.lock(), true);
+    pub fn new(mut mac: Mac) -> Self {
+        let (settings, problem) = match mac.store.load() {
+            Ok(settings) => (settings, None),
+            Err(error) => (Settings::default(), Some(error.to_string())),
+        };
+        let mut go_to = GoTo::default();
+        go_to.reset();
         Self {
-            tree,
-            worker: Some(worker),
-            failure: None,
-            window,
+            mac,
+            saved: settings.clone(),
+            settings,
+            session: None,
+            screen: Screen::Start,
+            go_to,
+            drives: Vec::new(),
+            drives_time: None,
+            problem,
         }
     }
 
-    /// Shows a finished tree.
-    #[must_use]
-    pub fn showing(tree: Tree) -> Self {
-        let window = Window::new(&tree, false);
-        Self {
-            tree: Arc::new(SharedTree::new(tree)),
-            worker: None,
-            failure: None,
-            window,
+    /// Shows a scan in place of any other.
+    pub fn show(&mut self, session: Session) {
+        self.session = Some(session);
+        self.screen = Screen::Map;
+        self.problem = None;
+    }
+
+    /// Goes to a folder: straight there if it is in the scan on show, and with a
+    /// new scan if not.
+    pub fn open(&mut self, path: &Path) {
+        let folder = match fs::canonicalize(path) {
+            Ok(folder) if folder.is_dir() => folder,
+            Ok(_) => return self.fail(format!("{} isn't a folder", path.display())),
+            Err(error) => return self.fail(format!("can't open {}: {error}", path.display())),
+        };
+        let session = self.session.as_mut();
+        if session.is_some_and(|session| session.show(&folder)) {
+            self.screen = Screen::Map;
+            self.problem = None;
+        } else {
+            self.show(Session::scanning(folder));
         }
     }
 
-    /// The folder on show.
+    fn fail(&mut self, problem: String) {
+        if self.screen == Screen::GoToFolder {
+            self.go_to.show_problem(problem);
+        } else {
+            self.problem = Some(problem);
+            self.screen = Screen::Start;
+        }
+    }
+
+    /// The folder on the map, if the map is on show.
     #[must_use]
-    pub fn folder(&self) -> PathBuf {
-        self.tree.lock().path(self.window.view.folder())
+    pub fn folder(&self) -> Option<PathBuf> {
+        let session = self.session.as_ref()?;
+        (self.screen != Screen::Start).then(|| session.folder())
     }
 
     #[must_use]
     pub fn is_scanning(&self) -> bool {
-        self.worker.is_some()
+        self.session.as_ref().is_some_and(Session::is_scanning)
+    }
+
+    #[must_use]
+    pub fn settings(&self) -> &Settings {
+        &self.settings
     }
 
     pub fn draw(&mut self, ui: &mut Ui) {
-        self.finish_scan();
-        if let Some(failure) = &self.failure {
-            ui.centered_and_justified(|ui| ui.label(failure.as_str()));
-            return;
+        if let Some(Err(problem)) = self.session.as_mut().map(Session::finish_scan) {
+            self.session = None;
+            self.screen = Screen::Start;
+            self.problem = Some(problem);
         }
-        self.window.draw(ui, &self.tree.lock());
-        if self.is_scanning() {
-            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        self.look_for_drives(ui);
+        let action = self.shortcut(ui);
+        let action = action.or_else(|| dropped_folder(ui).map(Action::Open));
+        let picked = match self.screen {
+            Screen::Start => self.draw_start(ui),
+            Screen::Map | Screen::GoToFolder => self.draw_map(ui),
+        };
+        // Done last, when nothing is holding the tree.
+        match action.or(picked) {
+            Some(Action::Open(path)) => self.open(&path),
+            Some(Action::ChooseFolder) => {
+                if let Some(path) = (self.mac.choose_folder)() {
+                    self.open(&path);
+                }
+            }
+            Some(Action::Show(screen)) => {
+                self.go_to.reset();
+                self.screen = screen;
+            }
+            None => {}
+        }
+        self.save_settings(ui);
+    }
+
+    fn shortcut(&self, ui: &Ui) -> Option<Action> {
+        ui.input_mut(|input| {
+            if input.consume_shortcut(&GO_TO_FOLDER) {
+                return Some(Action::Show(match self.screen {
+                    Screen::Start => Screen::Start,
+                    Screen::Map | Screen::GoToFolder => Screen::GoToFolder,
+                }));
+            }
+            input
+                .consume_shortcut(&CHOOSE_FOLDER)
+                .then_some(Action::ChooseFolder)
+        })
+    }
+
+    fn draw_start(&mut self, ui: &mut Ui) -> Option<Action> {
+        ui.ctx()
+            .request_repaint_after(Duration::from_secs_f64(LOOK_FOR_DRIVES_EVERY));
+        let start = Start {
+            drives: &self.drives,
+            known: Known {
+                home: &self.mac.home,
+                places: &start::places(&self.drives, &self.settings.favourites),
+                scan: self.session.as_ref().map(Session::tree),
+            },
+            problem: self.problem.as_deref(),
+        };
+        let choice = start.draw(ui, &mut self.go_to, &mut self.settings);
+        choice.map(|choice| match choice {
+            Choice::Open(path) => Action::Open(path),
+            Choice::ChooseFolder => Action::ChooseFolder,
+            Choice::Back => Action::Show(Screen::Map),
+        })
+    }
+
+    fn draw_map(&mut self, ui: &mut Ui) -> Option<Action> {
+        let Some(session) = &mut self.session else {
+            return Some(Action::Show(Screen::Start));
+        };
+        let is_covered = self.screen == Screen::GoToFolder;
+        let wish = session.draw(ui, &mut self.settings, !is_covered);
+        if is_covered {
+            return self.draw_go_to(ui);
+        }
+        wish.map(|wish| {
+            Action::Show(match wish {
+                Wish::OpenAnother => Screen::Start,
+                Wish::GoToFolder => Screen::GoToFolder,
+            })
+        })
+    }
+
+    fn draw_go_to(&mut self, ui: &Ui) -> Option<Action> {
+        let known = Known {
+            home: &self.mac.home,
+            places: &start::places(&self.drives, &self.settings.favourites),
+            scan: self.session.as_ref().map(Session::tree),
+        };
+        let modal = Modal::new(Id::unique("go to")).show(ui.ctx(), |ui| {
+            ui.set_width(480.0_f32.min(ui.ctx().content_rect().width() - 40.0));
+            ui.strong("Go to Folder");
+            self.go_to.draw(ui, &known)
+        });
+        let closes = modal.should_close();
+        let picked = modal.inner.map(Action::Open);
+        picked.or(closes.then_some(Action::Show(Screen::Map)))
+    }
+
+    fn look_for_drives(&mut self, ui: &Ui) {
+        let time = ui.input(|input| input.time);
+        let is_due = self
+            .drives_time
+            .is_none_or(|last| time - last >= LOOK_FOR_DRIVES_EVERY);
+        if is_due {
+            self.drives = (self.mac.drives)();
+            self.drives_time = Some(time);
         }
     }
 
-    fn finish_scan(&mut self) {
-        let Some(worker) = self.worker.take_if(|worker| worker.is_finished()) else {
+    /// Saves after a change, but not over and over while an edge is dragged.
+    fn save_settings(&mut self, ui: &Ui) {
+        if self.settings == self.saved || ui.input(|input| input.pointer.any_down()) {
             return;
-        };
-        match worker.join() {
-            Ok(Ok(unreadable)) => self.window.finish(unreadable.len()),
-            Ok(Err(error)) => self.failure = Some(error.to_string()),
-            Err(_) => self.failure = Some("The scan stopped unexpectedly".to_owned()),
+        }
+        self.saved = self.settings.clone();
+        if let Err(error) = self.mac.store.save(&self.settings) {
+            self.problem = Some(error.to_string());
         }
     }
+}
+
+fn dropped_folder(ui: &Ui) -> Option<PathBuf> {
+    ui.input(|input| {
+        let dropped = input.raw.dropped_files.first()?;
+        Some(dropped.path().to_owned())
+    })
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.draw(ui);
     }
-}
-
-impl Window {
-    fn new(tree: &Tree, is_scanning: bool) -> Self {
-        Self {
-            view: View::new(tree),
-            is_scanning,
-            unreadable: 0,
-            laid_out: None,
-            list: List::default(),
-            shows_list: true,
-            hovered: None,
-        }
-    }
-
-    /// Draws everything once more, now that nothing will change.
-    fn finish(&mut self, unreadable: usize) {
-        self.is_scanning = false;
-        self.unreadable = unreadable;
-        self.laid_out = None;
-        self.list.refresh();
-    }
-
-    fn draw(&mut self, ui: &mut Ui, tree: &Tree) {
-        egui::Panel::top("buttons").show(ui, |ui| self.buttons(ui, tree));
-        egui::Panel::bottom("status").show(ui, |ui| self.status(ui, tree));
-        let in_list = self.list(ui, tree);
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| self.map(ui, tree, in_list.on));
-        if in_list.clicked {
-            self.view.select(in_list.on);
-        }
-        if in_list.double_clicked {
-            self.view.zoom_in(tree);
-        }
-        if ui.input(|input| input.key_pressed(Key::Escape) || input.key_pressed(Key::Backspace)) {
-            self.view.zoom_out(tree);
-        }
-    }
-
-    fn buttons(&mut self, ui: &mut Ui, tree: &Tree) {
-        ui.horizontal(|ui| {
-            let mut button = |label, enabled| ui.add_enabled(enabled, egui::Button::new(label));
-            if button("Zoom In", self.view.can_zoom_in(tree)).clicked() {
-                self.view.zoom_in(tree);
-            }
-            if button("Zoom Out", self.view.can_zoom_out(tree)).clicked() {
-                self.view.zoom_out(tree);
-            }
-            if button("Zoom Full", self.view.can_zoom_out(tree)).clicked() {
-                self.view.zoom_full(tree);
-            }
-            ui.toggle_value(&mut self.shows_list, "List");
-            ui.label(describe(tree, self.view.folder()));
-        });
-    }
-
-    fn status(&self, ui: &mut Ui, tree: &Tree) {
-        let files = format!("{} files", tree.files());
-        ui.horizontal(|ui| {
-            if self.is_scanning {
-                let found = size::format(tree.size(tree.root()));
-                ui.label(format!("Scanning: {files}, {found}"));
-                ui.separator();
-            }
-            if let Some(node) = self.hovered.or(self.view.selected()) {
-                ui.label(describe(tree, node));
-            } else if !self.is_scanning {
-                ui.label(match self.unreadable {
-                    0 => files,
-                    count => format!("{files}, {count} items could not be read"),
-                });
-            }
-        });
-    }
-
-    fn list(&mut self, ui: &mut Ui, tree: &Tree) -> Pointer {
-        if !self.shows_list {
-            return Pointer::default();
-        }
-        egui::Panel::right("list")
-            .default_size(260.0)
-            .size_range(140.0..=600.0)
-            .show(ui, |ui| {
-                self.list.draw(ui, tree, &self.view, self.is_scanning)
-            })
-            .inner
-    }
-
-    /// `pointed` is the item under the pointer in the list.
-    fn map(&mut self, ui: &mut Ui, tree: &Tree, pointed: Option<NodeId>) {
-        let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
-        let screen = Screen {
-            origin: rect.min,
-            pixels_per_point: ui.pixels_per_point(),
-        };
-        let line = screen.pixels_per_point.round().max(1.0);
-        let area = Rect {
-            x: 0,
-            y: 0,
-            // Leaves room for the last block's outline.
-            w: (rect.width() * screen.pixels_per_point - line) as i32,
-            h: (rect.height() * screen.pixels_per_point - line) as i32,
-        };
-        let style = Style::CLASSIC.scaled(screen.pixels_per_point);
-        self.lay_out(tree, area, style, ui.input(|input| input.time));
-        let blocks = self
-            .laid_out
-            .as_ref()
-            .map_or(&[][..], |laid_out| &laid_out.blocks);
-        let painter = ui.painter_at(rect);
-        map::paint(&painter, &screen, tree, blocks, self.view.selected());
-        if let Some(node) = pointed {
-            map::paint_outline(&painter, &screen, blocks, node);
-        }
-
-        let under_pointer = response.hover_pos().and_then(|point| {
-            let (x, y) = screen.pixel_at(point);
-            layout::block_at(blocks, x, y)?.content.node()
-        });
-        self.hovered = under_pointer.or(pointed);
-        if response.clicked() {
-            self.view.select(under_pointer);
-            self.list.reveal_selected();
-        }
-        if response.double_clicked() {
-            self.view.zoom_in(tree);
-        }
-    }
-
-    fn lay_out(&mut self, tree: &Tree, area: Rect, style: Style, time: f64) {
-        let folder = self.view.folder();
-        let is_current = self.laid_out.as_ref().is_some_and(|laid_out| {
-            let is_due = laid_out.blocks.is_empty() || time - laid_out.time >= REDRAW_EVERY;
-            laid_out.folder == folder
-                && laid_out.area == area
-                && laid_out.style == style
-                && !(self.is_scanning && is_due)
-        });
-        if !is_current {
-            self.laid_out = Some(LaidOut {
-                folder,
-                area,
-                style,
-                blocks: layout::classic(tree, folder, area, &style),
-                time,
-            });
-        }
-    }
-}
-
-fn describe(tree: &Tree, node: NodeId) -> String {
-    let size = size::format(tree.size(node));
-    format!("{}  ·  {size}", tree.path(node).display())
 }

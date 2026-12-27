@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use midden::tree::Tree;
 
 #[test]
@@ -42,4 +44,19 @@ fn finds_which_item_in_a_folder_holds_something_deeper() {
     assert_eq!(tree.item_holding(tree.root(), file), Some(outer.node()));
     assert_eq!(tree.item_holding(inner.node(), file), Some(file));
     assert_eq!(tree.item_holding(inner.node(), outer.node()), None);
+}
+
+#[test]
+fn finds_a_folder_by_its_path() {
+    let mut tree = Tree::new("/disk");
+    let outer = tree.add_folder(tree.top(), "outer");
+    let inner = tree.add_folder(outer, "inner");
+    tree.add_file(outer, "file", 5);
+
+    let at = |path: &str| tree.folder_at(Path::new(path));
+    assert_eq!(at("/disk"), Some(tree.root()));
+    assert_eq!(at("/disk/outer/inner/"), Some(inner.node()));
+    assert_eq!(at("/disk/outer/file"), None);
+    assert_eq!(at("/disk/missing"), None);
+    assert_eq!(at("/diskette"), None);
 }
