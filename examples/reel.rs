@@ -21,7 +21,7 @@ use midden::app::{App, Mac};
 use midden::cache::Cache;
 use midden::config::{Config, Environment};
 use midden::demo::{self, DemoDisk};
-use midden::disk::Disk;
+use midden::disk::{Disk, Space};
 use midden::scan::ScanError;
 use midden::tree::{SharedTree, Tree};
 
@@ -90,6 +90,10 @@ impl Disk for FilmDisk {
         }
         tree.lock().sort();
         Ok(Vec::new())
+    }
+
+    fn space(&self, root: &Path) -> Option<Space> {
+        DemoDisk.space(root)
     }
 
     fn now(&self) -> SystemTime {

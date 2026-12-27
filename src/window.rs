@@ -5,12 +5,14 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Ui};
 
+use crate::disk::Space;
 use crate::item_menu;
 use crate::keys::Command;
-use crate::layout::{self, Block, Rect, Style};
+use crate::layout::{self, Block, Content, Rect, Rest, Style};
 use crate::list::{self, List, Pointer};
 use crate::map::{self, Screen};
 use crate::path_bar;
+use crate::rest;
 use crate::settings::Settings;
 use crate::size;
 use crate::tree::{NodeId, Tree};
@@ -34,6 +36,8 @@ pub enum Wish {
 /// What to say besides what is on the map.
 #[derive(Default)]
 pub struct News {
+    /// How full the drive is, if a whole one was scanned.
+    pub space: Option<Space>,
     /// The drive or folder that was scanned, and when.
     pub name: String,
     pub scanned: String,
@@ -51,12 +55,14 @@ pub struct Window {
     laid_out: Option<LaidOut>,
     list: List,
     hovered: Option<NodeId>,
+    hovered_rest: Option<Rest>,
 }
 
 /// The blocks for one folder at one window size, kept until either changes or,
 /// during a scan, for [`REDRAW_EVERY`].
 struct LaidOut {
     folder: NodeId,
+    shows_rest: bool,
     area: Rect,
     style: Style,
     blocks: Vec<Block>,
@@ -72,6 +78,7 @@ impl Window {
             laid_out: None,
             list: List::default(),
             hovered: None,
+            hovered_rest: None,
         }
     }
 
@@ -112,6 +119,9 @@ impl Window {
             Command::Back if !self.view.back(tree) => return false,
             Command::Forward => self.view.forward(tree),
             Command::ToggleList => settings.shows_list = !settings.shows_list,
+            Command::ToggleWholeDisk => {
+                settings.shows_whole_disk = !settings.shows_whole_disk;
+            }
             Command::ToggleFavourite => {
                 settings.toggle_favourite(&tree.path(self.view.folder()));
             }
@@ -124,6 +134,11 @@ impl Window {
     /// What is selected, or else the folder on show.
     pub fn target(&self) -> NodeId {
         self.view.selected().unwrap_or(self.view.folder())
+    }
+
+    /// Whether the map shows everything that was scanned.
+    pub fn is_at_top(&self, tree: &Tree) -> bool {
+        self.view.folder() == tree.root()
     }
 
     fn step(&mut self, ui: &Ui, tree: &Tree, steps: isize) {
@@ -141,7 +156,7 @@ impl Window {
         news: &News,
     ) -> Option<Wish> {
         let mut wish = egui::Panel::top("buttons")
-            .show(ui, |ui| self.buttons(ui, tree, settings))
+            .show(ui, |ui| self.buttons(ui, tree, settings, news))
             .inner;
         let folder = self.view.folder();
         let path = egui::Panel::top("path").show(ui, |ui| {
@@ -157,9 +172,15 @@ impl Window {
         }
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui, tree, news));
         let in_list = self.list(ui, tree, settings);
+        let rests = match news.space {
+            Some(space) if settings.shows_whole_disk && self.is_at_top(tree) => {
+                rest::of_drive(tree, space, self.is_scanning)
+            }
+            _ => Vec::new(),
+        };
         let on_map = egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
-            .show(ui, |ui| self.map(ui, tree, in_list.on));
+            .show(ui, |ui| self.map(ui, tree, in_list.on, &rests));
         if in_list.clicked {
             self.view.select(in_list.on);
         }
@@ -169,7 +190,13 @@ impl Window {
         wish.or(in_list.wish).or(on_map.inner)
     }
 
-    fn buttons(&mut self, ui: &mut Ui, tree: &Tree, settings: &mut Settings) -> Option<Wish> {
+    fn buttons(
+        &mut self,
+        ui: &mut Ui,
+        tree: &Tree,
+        settings: &mut Settings,
+        news: &News,
+    ) -> Option<Wish> {
         let mut wish = None;
         ui.horizontal(|ui| {
             if ui.button("Open").clicked() {
@@ -190,6 +217,10 @@ impl Window {
                 self.view.zoom_full(tree);
             }
             ui.toggle_value(&mut settings.shows_list, "List");
+            let has_rest = news.space.is_some() && self.is_at_top(tree);
+            ui.add_enabled_ui(has_rest, |ui| {
+                ui.toggle_value(&mut settings.shows_whole_disk, "Free Space");
+            });
             let path = tree.path(self.view.folder());
             let mut is_favourite = settings.is_favourite(&path);
             if ui.toggle_value(&mut is_favourite, "Favourite").clicked() {
@@ -203,7 +234,7 @@ impl Window {
     }
 
     fn status(&self, ui: &mut Ui, tree: &Tree, news: &News) {
-        let files = format!("{} files", tree.files());
+        let files = format!("{} files", size::count(tree.files()));
         ui.horizontal(|ui| {
             if let Some(problem) = &news.problem {
                 ui.colored_label(ui.visuals().error_fg_color, problem);
@@ -213,13 +244,25 @@ impl Window {
                 ui.label(progress);
                 ui.separator();
             }
-            if let Some(node) = self.hovered.or(self.view.selected()) {
+            if let Some(rest) = self.hovered_rest {
+                ui.label(rest::explain(rest));
+            } else if let Some(node) = self.hovered.or(self.view.selected()) {
                 ui.label(describe(tree, node));
             } else if !self.is_scanning {
-                ui.label(match self.unreadable {
-                    0 => files,
-                    count => format!("{files}, {count} items could not be read"),
-                });
+                let mut parts = vec![files];
+                if self.unreadable > 0 {
+                    parts.push(format!(
+                        "{} items could not be read",
+                        size::count(self.unreadable as u64)
+                    ));
+                }
+                if let Some(space) = news.space
+                    && let missed = rest::not_found(tree, space)
+                    && missed > 0
+                {
+                    parts.push(format!("{} not in this scan", size::format(missed)));
+                }
+                ui.label(parts.join(", "));
             }
         });
     }
@@ -239,7 +282,13 @@ impl Window {
     }
 
     /// `pointed` is the item under the pointer in the list.
-    fn map(&mut self, ui: &mut Ui, tree: &Tree, pointed: Option<NodeId>) -> Option<Wish> {
+    fn map(
+        &mut self,
+        ui: &mut Ui,
+        tree: &Tree,
+        pointed: Option<NodeId>,
+        rests: &[Rest],
+    ) -> Option<Wish> {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
         let screen = Screen {
             origin: rect.min,
@@ -254,7 +303,7 @@ impl Window {
             h: (rect.height() * screen.pixels_per_point - line) as i32,
         };
         let style = Style::CLASSIC.scaled(screen.pixels_per_point);
-        self.lay_out(tree, area, style, ui.input(|input| input.time));
+        self.lay_out(tree, area, style, rests, ui.input(|input| input.time));
         let blocks = self
             .laid_out
             .as_ref()
@@ -267,8 +316,13 @@ impl Window {
 
         let under_pointer = response.hover_pos().and_then(|point| {
             let (x, y) = screen.pixel_at(point);
-            layout::block_at(blocks, x, y)?.content.node()
+            Some(layout::block_at(blocks, x, y)?.content)
         });
+        self.hovered_rest = match under_pointer {
+            Some(Content::Rest(rest)) => Some(rest),
+            _ => None,
+        };
+        let under_pointer = under_pointer.and_then(Content::node);
         self.hovered = under_pointer.or(pointed);
         if response.clicked() || response.secondary_clicked() {
             self.view.select(under_pointer);
@@ -280,11 +334,12 @@ impl Window {
         item_menu::show(&response, || tree.path(self.target()))
     }
 
-    fn lay_out(&mut self, tree: &Tree, area: Rect, style: Style, time: f64) {
+    fn lay_out(&mut self, tree: &Tree, area: Rect, style: Style, rests: &[Rest], time: f64) {
         let folder = self.view.folder();
         let is_current = self.laid_out.as_ref().is_some_and(|laid_out| {
             let is_due = laid_out.blocks.is_empty() || time - laid_out.time >= REDRAW_EVERY;
             laid_out.folder == folder
+                && laid_out.shows_rest != rests.is_empty()
                 && laid_out.area == area
                 && laid_out.style == style
                 && !(self.is_scanning && is_due)
@@ -292,9 +347,10 @@ impl Window {
         if !is_current {
             self.laid_out = Some(LaidOut {
                 folder,
+                shows_rest: !rests.is_empty(),
                 area,
                 style,
-                blocks: layout::classic(tree, folder, area, &style),
+                blocks: layout::whole_disk(tree, folder, area, &style, rests),
                 time,
             });
         }
@@ -319,7 +375,7 @@ fn banner(ui: &mut Ui, text: &str) -> bool {
 /// How much a scan has found so far.
 pub fn found(doing: &str, tree: &Tree) -> String {
     let size = size::format(tree.size(tree.root()));
-    format!("{doing}: {} files, {size}", tree.files())
+    format!("{doing}: {} files, {size}", size::count(tree.files()))
 }
 
 fn describe(tree: &Tree, node: NodeId) -> String {

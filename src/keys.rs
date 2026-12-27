@@ -17,6 +17,7 @@ pub enum Command {
     ChooseFolder,
     ShowDrives,
     ToggleList,
+    ToggleWholeDisk,
     ToggleFavourite,
     /// Counting from 0.
     OpenFavourite(usize),
@@ -137,6 +138,11 @@ const BINDINGS: &[Binding] = &[
         command: Command::ToggleList,
         keys: &[key(COMMAND, Key::L)],
         does: "Show or hide the list",
+    },
+    Binding {
+        command: Command::ToggleWholeDisk,
+        keys: &[key(COMMAND, Key::E)],
+        does: "Show or hide free space",
     },
     Binding {
         command: Command::About,

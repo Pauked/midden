@@ -13,11 +13,11 @@ use std::time::{Duration, SystemTime};
 
 use crate::app::Mac;
 use crate::cache::Cache;
-use crate::disk::Disk;
+use crate::disk::{Disk, Space};
 use crate::scan::ScanError;
 use crate::settings::{Settings, SettingsError, Store};
 use crate::tree::{NodeId, SharedTree, Tree};
-use crate::volumes::Drive;
+use crate::volumes::{self, Drive};
 use contents::{MAIN, PHOTOS};
 
 pub const HOME: &str = "/Users/alex";
@@ -26,6 +26,8 @@ const PHOTOS_PATH: &str = "/Volumes/Photos";
 const NOW: u64 = 1_793_629_920;
 /// Saturday 31 October 2026, 09:05 UTC.
 const LAST_SCAN: u64 = 1_793_437_500;
+/// In use on the main disk, but hidden from a scan, as on a real Mac.
+pub const NOT_IN_SCAN: u64 = 24_000_000_000;
 /// About how long a scan pretends to take, so the map can be seen filling in.
 const SCAN_TIME: Duration = Duration::from_secs(2);
 
@@ -41,7 +43,9 @@ pub enum DemoError {
 /// is for its settings and saved scans, and should start empty.
 pub fn mac(folder: &Path) -> Result<Mac, DemoError> {
     let scans = Cache::new(folder.join("scans"));
-    scans.save(&SharedTree::new(main_disk()), 0, time(LAST_SCAN))?;
+    let space = DemoDisk.space(Path::new("/"));
+    let disk = SharedTree::new(main_disk());
+    scans.save(&disk, 0, space, time(LAST_SCAN))?;
     let store = Store::new(folder.join("settings.toml"));
     let home = PathBuf::from(HOME);
     store.save(&Settings {
@@ -69,15 +73,15 @@ pub fn empty(folder: &Path) -> io::Result<()> {
 
 #[must_use]
 pub fn drives() -> Vec<Drive> {
-    let drive = |tree: &Tree, total: u64| Drive {
+    let drive = |tree: &Tree, total: u64, hidden: u64| Drive {
         name: DemoDisk.name(&tree.path(tree.root())),
         path: tree.path(tree.root()),
         total,
-        free: total.saturating_sub(tree.size(tree.root())),
+        free: total.saturating_sub(tree.size(tree.root()) + hidden),
     };
     vec![
-        drive(&main_disk(), 994_662_584_320),
-        drive(&photos_disk(), 2_000_398_934_016),
+        drive(&main_disk(), 994_662_584_320, NOT_IN_SCAN),
+        drive(&photos_disk(), 2_000_398_934_016, 0),
     ]
 }
 
@@ -140,6 +144,10 @@ impl Disk for DemoDisk {
         }
         tree.lock().sort();
         Ok(Vec::new())
+    }
+
+    fn space(&self, root: &Path) -> Option<Space> {
+        volumes::space(&drives(), root)
     }
 
     fn now(&self) -> SystemTime {

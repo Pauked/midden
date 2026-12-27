@@ -9,6 +9,13 @@ use crate::scan::{self, ScanError};
 use crate::tree::SharedTree;
 use crate::volumes;
 
+/// How big a drive is, and how much of it is free.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Space {
+    pub total: u64,
+    pub free: u64,
+}
+
 pub trait Disk: Sync {
     /// The full path of a folder, or why it can't be opened.
     fn find(&self, path: &Path) -> Result<PathBuf, String>;
@@ -20,6 +27,8 @@ pub trait Disk: Sync {
     fn name(&self, path: &Path) -> String;
     /// Adds everything in `root` to `tree`. Returns what could not be read.
     fn scan(&self, root: &Path, tree: &SharedTree) -> Result<Vec<PathBuf>, ScanError>;
+    /// `None` for a folder that is not a whole drive.
+    fn space(&self, root: &Path) -> Option<Space>;
     fn now(&self) -> SystemTime;
 }
 
@@ -56,6 +65,10 @@ impl Disk for MacDisk {
 
     fn scan(&self, root: &Path, tree: &SharedTree) -> Result<Vec<PathBuf>, ScanError> {
         scan::scan(root, tree)
+    }
+
+    fn space(&self, root: &Path) -> Option<Space> {
+        volumes::space(&volumes::drives(), root)
     }
 
     fn now(&self) -> SystemTime {

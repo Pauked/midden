@@ -9,7 +9,7 @@ use eframe::egui::Ui;
 use jiff::ZonedDateTime;
 
 use crate::cache::{Cache, Saved};
-use crate::disk::{Disk, MacDisk};
+use crate::disk::{Disk, MacDisk, Space};
 use crate::keys::Command;
 use crate::scan::ScanError;
 use crate::settings::Settings;
@@ -26,6 +26,8 @@ pub struct Session {
     disk: &'static dyn Disk,
     tree: Arc<SharedTree>,
     window: Window,
+    /// How full the drive was at the time, if a whole one was scanned.
+    space: Option<Space>,
     work: Option<Work>,
     saving: Option<JoinHandle<std::io::Result<()>>>,
     /// When the scan on show was made, once it is finished.
@@ -109,6 +111,7 @@ impl Session {
         };
         Self {
             name: disk.name(&root),
+            space: disk.space(&root),
             root,
             disk,
             cache,
@@ -123,6 +126,12 @@ impl Session {
     }
 
     /// The drive or folder that was scanned.
+    /// Whether the map shows a whole drive, and not a folder.
+    #[must_use]
+    pub fn shows_a_drive(&self) -> bool {
+        self.space.is_some() && self.window.is_at_top(&self.tree.lock())
+    }
+
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
@@ -225,6 +234,7 @@ impl Session {
             .map(|time| format!("scanned {}", date(time, self.disk.now())));
         News {
             name: self.name.clone(),
+            space: self.space,
             scanned: scanned.unwrap_or_default(),
             banner,
             progress,
@@ -251,6 +261,7 @@ impl Session {
                 Some(saved) => {
                     self.replace_tree(Arc::new(SharedTree::new(saved.tree)), saved.unreadable);
                     self.scanned_at = Some(saved.time);
+                    self.space = saved.space;
                     self.is_saved_one = true;
                 }
                 None => *self = Self::scan(self.root.clone(), self.cache.clone(), self.disk),
@@ -278,8 +289,12 @@ impl Session {
     fn save(&mut self, unreadable: usize) {
         let (cache, tree) = (self.cache.clone(), Arc::clone(&self.tree));
         let time = self.disk.now();
+        let space = self.disk.space(&self.root);
         self.scanned_at = Some(time);
-        self.saving = Some(thread::spawn(move || cache.save(&tree, unreadable, time)));
+        self.space = space;
+        self.saving = Some(thread::spawn(move || {
+            cache.save(&tree, unreadable, space, time)
+        }));
     }
 }
 

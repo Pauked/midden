@@ -5,10 +5,16 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use midden::cache::Cache;
+use midden::disk::Space;
 use midden::tree::{NodeId, SharedTree, Tree};
 use tempfile::tempdir;
 
 type TestResult = Result<(), Box<dyn Error>>;
+
+const SPACE: Space = Space {
+    total: 9_000_000,
+    free: 2_000_000,
+};
 
 fn disk(root: &str) -> Tree {
     let mut tree = Tree::new(root);
@@ -49,11 +55,12 @@ fn a_scan_comes_back_as_it_was_saved() -> TestResult {
     assert!(cache.load(Path::new("/disk")).is_none());
     assert!(cache.saved_at(Path::new("/disk")).is_none());
 
-    cache.save(&tree, 7, SystemTime::now())?;
+    cache.save(&tree, 7, Some(SPACE), SystemTime::now())?;
     let saved = cache.load(Path::new("/disk")).ok_or("not saved")?;
     assert_eq!(contents(&saved.tree), contents(&tree.lock()));
     assert_eq!(saved.tree.files(), 2);
     assert_eq!(saved.unreadable, 7);
+    assert_eq!(saved.space, Some(SPACE));
     assert_eq!(cache.saved_at(Path::new("/disk")), Some(saved.time));
     assert!(saved.time.elapsed()? < Duration::from_secs(60));
     assert!(cache.load(Path::new("/other")).is_none());
@@ -64,7 +71,7 @@ fn a_scan_comes_back_as_it_was_saved() -> TestResult {
 fn only_the_user_can_read_it() -> TestResult {
     let folder = tempdir()?;
     let scans = folder.path().join("scans");
-    Cache::new(scans.clone()).save(&SharedTree::new(disk("/disk")), 0, SystemTime::now())?;
+    Cache::new(scans.clone()).save(&SharedTree::new(disk("/disk")), 0, None, SystemTime::now())?;
     let mode = |path: &Path| fs::metadata(path).map(|found| found.permissions().mode() & 0o777);
     assert_eq!(mode(&scans)?, 0o700);
     assert_eq!(mode(&only_file(&scans)?)?, 0o600);
@@ -75,7 +82,7 @@ fn only_the_user_can_read_it() -> TestResult {
 fn a_damaged_file_is_ignored() -> TestResult {
     let folder = tempdir()?;
     let cache = Cache::new(folder.path().to_owned());
-    cache.save(&SharedTree::new(disk("/disk")), 0, SystemTime::now())?;
+    cache.save(&SharedTree::new(disk("/disk")), 0, None, SystemTime::now())?;
     let file = only_file(folder.path())?;
     let good = fs::read(&file)?;
     for length in 0..good.len() {
@@ -99,7 +106,7 @@ fn keeps_the_latest_scan_of_the_last_ten_folders() -> TestResult {
     for number in 0..12_u8 {
         let root = format!("/disk {number}");
         for _ in 0..2 {
-            cache.save(&SharedTree::new(disk(&root)), 0, SystemTime::now())?;
+            cache.save(&SharedTree::new(disk(&root)), 0, None, SystemTime::now())?;
         }
         // Dates a second apart, so there is no doubt which is oldest.
         for file in fs::read_dir(folder.path())? {

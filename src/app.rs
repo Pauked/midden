@@ -161,6 +161,10 @@ impl App {
             | Command::OpenFavourite(_)
             | Command::About => true,
             Command::Forward => self.session.is_some(),
+            Command::ToggleWholeDisk => {
+                let session = self.session.as_ref();
+                self.screen == Screen::Map && session.is_some_and(Session::shows_a_drive)
+            }
             _ => self.screen == Screen::Map,
         }
     }

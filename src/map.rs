@@ -3,7 +3,8 @@
 
 use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, StrokeKind, pos2, vec2};
 
-use crate::layout::{self, Block, Content};
+use crate::layout::{self, Block, Content, RestKind};
+use crate::rest;
 use crate::size;
 use crate::tree::{NodeId, Tree};
 
@@ -18,6 +19,8 @@ const LEVELS: [Color32; 8] = [
     Color32::from_rgb(191, 191, 191),
     Color32::from_rgb(255, 127, 255),
 ];
+const FREE: Color32 = Color32::from_rgb(58, 62, 68);
+const NOT_FOUND: Color32 = Color32::from_rgb(112, 100, 92);
 const FONT: FontId = FontId::proportional(10.0);
 /// A file block at least this big, in points, shows its size under its name.
 const ROOM_FOR_SIZE: (f32, f32) = (48.0, 36.0);
@@ -73,7 +76,11 @@ pub fn paint(
     let line = screen.pixels_per_point.round().max(1.0) / screen.pixels_per_point;
     for block in blocks {
         let node = block.content.node();
-        let colour = level_colour(block.depth);
+        let (colour, text) = match block.content {
+            Content::Rest(rest) if rest.kind == RestKind::Free => (FREE, Color32::WHITE),
+            Content::Rest(_) => (NOT_FOUND, Color32::WHITE),
+            _ => (level_colour(block.depth), Color32::BLACK),
+        };
         let is_selected = node.is_some() && node == selected;
         let rect = screen.rect(block.rect);
         // One line wider than the block, so neighbours share their outline.
@@ -97,15 +104,18 @@ pub fn paint(
             colour.lerp_to_gamma(Color32::WHITE, 0.6),
         );
         painter.rect_filled(inside.shrink(line), 0.0, colour);
-        paint_label(painter, rect, tree, block, Color32::BLACK);
+        paint_label(painter, rect, tree, block, text);
     }
 }
 
 fn paint_label(painter: &Painter, rect: Rect, tree: &Tree, block: &Block, colour: Color32) {
-    let Some(node) = block.content.node() else {
-        return;
+    let (name, size) = match block.content {
+        Content::File(node) | Content::Folder(node) => {
+            (tree.name(node).to_string_lossy(), tree.size(node))
+        }
+        Content::Rest(rest) => (rest::name(rest.kind).into(), rest.size),
+        Content::TooSmall => return,
     };
-    let name = tree.name(node).to_string_lossy();
     let painter = painter.with_clip_rect(rect.shrink(1.0).intersect(painter.clip_rect()));
     let galley = painter.layout_no_wrap(name.into_owned(), FONT, colour);
     let left = rect.left() + 3.0;
@@ -122,7 +132,7 @@ fn paint_label(painter: &Painter, rect: Rect, tree: &Tree, block: &Block, colour
         painter.text(
             pos2(rect.center().x, middle + height),
             Align2::CENTER_TOP,
-            size::format(tree.size(node)),
+            size::format(size),
             FONT,
             colour,
         );

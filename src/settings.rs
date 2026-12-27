@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct Settings {
     pub shows_list: bool,
+    /// Free space and the rest, beside the files on a drive.
+    pub shows_whole_disk: bool,
     pub list_width: u16,
     pub favourites: Vec<PathBuf>,
 }
@@ -18,6 +20,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             shows_list: true,
+            shows_whole_disk: true,
             list_width: 260,
             favourites: Vec::new(),
         }

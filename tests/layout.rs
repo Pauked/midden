@@ -1,4 +1,4 @@
-use midden::layout::{Block, Content, Rect, Style, block_at, classic};
+use midden::layout::{Block, Content, Rect, Rest, RestKind, Style, block_at, classic, whole_disk};
 use midden::tree::Tree;
 
 fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect {
@@ -167,4 +167,48 @@ fn pointing_finds_the_innermost_block() {
     assert_eq!(at(50, 50), Some(Content::File(file)));
     assert_eq!(at(199, 50), Some(Content::Folder(folder.node())));
     assert_eq!(at(200, 50), None);
+}
+
+#[test]
+fn the_rest_of_the_disk_goes_beside_the_files_in_proportion() {
+    let tree = files(&[300, 100]);
+    let area = rect(0, 0, 1000, 500);
+    let rests = [
+        Rest {
+            kind: RestKind::NotInScan,
+            size: 100,
+        },
+        Rest {
+            kind: RestKind::Free,
+            size: 500,
+        },
+    ];
+    let blocks = whole_disk(&tree, tree.root(), area, &Style::CLASSIC, &rests);
+    let files_area = rect(0, 0, 400, 500);
+    let files = classic(&tree, tree.root(), files_area, &Style::CLASSIC);
+    let (in_files, beside) = blocks.split_at(files.len());
+    assert_eq!(in_files, files);
+    let beside: Vec<_> = beside
+        .iter()
+        .map(|block| (block.content, block.rect))
+        .collect();
+    assert_eq!(
+        beside,
+        [
+            (Content::Rest(rests[0]), rect(400, 0, 100, 500)),
+            (Content::Rest(rests[1]), rect(500, 0, 500, 500)),
+        ]
+    );
+}
+
+#[test]
+fn a_full_disk_leaves_no_block_for_the_rest() {
+    let tree = files(&[300, 100]);
+    let area = rect(0, 0, 1000, 500);
+    let rests = [Rest {
+        kind: RestKind::Free,
+        size: 0,
+    }];
+    let blocks = whole_disk(&tree, tree.root(), area, &Style::CLASSIC, &rests);
+    assert_eq!(blocks, classic(&tree, tree.root(), area, &Style::CLASSIC));
 }

@@ -34,6 +34,7 @@ const GO: &[Entry] = &[
     Some(("Drives and Favourites", Command::ShowDrives)),
 ];
 const LIST: (&str, Command) = ("Show or Hide List", Command::ToggleList);
+const WHOLE_DISK: (&str, Command) = ("Show or Hide Free Space", Command::ToggleWholeDisk);
 const SHORTCUTS: (&str, Command) = ("Keyboard Shortcuts", Command::About);
 
 pub struct Menus {
@@ -71,7 +72,7 @@ impl Menus {
         fill(&file, FILE, &mut items)?;
 
         let view = Submenu::new("View", true);
-        fill(&view, &[Some(LIST), None], &mut items)?;
+        fill(&view, &[Some(LIST), Some(WHOLE_DISK), None], &mut items)?;
         // macOS's own, so that its usual keys for this work as well.
         view.append(&PredefinedMenuItem::fullscreen(Some("Enter Full Screen")))?;
 
@@ -149,11 +150,15 @@ fn accelerator(command: Command) -> Option<Accelerator> {
 
 #[cfg(test)]
 mod tests {
-    use super::{FILE, GO, LIST, SHORTCUTS, accelerator};
+    use super::{FILE, GO, LIST, SHORTCUTS, WHOLE_DISK, accelerator};
 
     #[test]
     fn every_item_shows_its_shortcut() {
-        let entries = FILE.iter().chain(GO).flatten().chain([&LIST, &SHORTCUTS]);
+        let entries = FILE
+            .iter()
+            .chain(GO)
+            .flatten()
+            .chain([&LIST, &WHOLE_DISK, &SHORTCUTS]);
         for &(label, command) in entries {
             assert!(accelerator(command).is_some(), "none for {label}");
         }

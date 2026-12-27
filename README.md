@@ -43,6 +43,7 @@ Nothing is scanned until you pick it, and it is only ever read.
 | `Command-1` to `Command-9` | Open a favourite |
 | `Command-D` | Add or remove a favourite |
 | `Command-L` | Show or hide the list |
+| `Command-E` | Show or hide free space, on a whole drive |
 | `Control-Command-F` | Fill the screen, or stop |
 | `Command-M`, `Command-W` | Minimise or close the window |
 | `?` or `Command-/` | Show the version, build date and these shortcuts |
@@ -52,6 +53,11 @@ Most of these are in the menus too.
 Sizes are the space used on disk. A file with several hard links is counted
 once, links are not followed, and other disks mounted inside the folder are
 left out. Copies that share space on APFS are each counted in full.
+
+A whole drive also shows its free space, and "Not in this scan": space in use
+that the scan didn't find. That is snapshots, other volumes that share the disk,
+and folders midden may not read. Full Disk Access, in System Settings under
+Privacy & Security, lets it read more of them.
 
 Discs and read-only disk images are not in the list of drives, as there is
 nothing to clear on them. Settings are kept in

@@ -57,10 +57,28 @@ impl Style {
     }
 }
 
+/// Some of a disk that no file on the map accounts for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rest {
+    pub kind: RestKind,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestKind {
+    Free,
+    /// In use, but not found yet by a scan that is still going.
+    ToScan,
+    /// In use, but not found by a finished scan.
+    NotInScan,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Content {
     File(NodeId),
     Folder(NodeId),
+    /// Part of the disk that is not a file or folder.
+    Rest(Rest),
     /// One or more items with no room to show them separately.
     TooSmall,
 }
@@ -70,7 +88,7 @@ impl Content {
     pub fn node(self) -> Option<NodeId> {
         match self {
             Self::File(node) | Self::Folder(node) => Some(node),
-            Self::TooSmall => None,
+            Self::Rest(_) | Self::TooSmall => None,
         }
     }
 }
@@ -95,6 +113,33 @@ pub fn classic(tree: &Tree, folder: NodeId, area: Rect, style: &Style) -> Vec<Bl
     };
     layout.contents(folder, area, tree.depth(folder));
     layout.blocks
+}
+
+/// The same for a whole disk, with the rest of it beside the files, so that they
+/// keep their arrangement however full the disk is.
+#[must_use]
+pub fn whole_disk(
+    tree: &Tree,
+    folder: NodeId,
+    area: Rect,
+    style: &Style,
+    rests: &[Rest],
+) -> Vec<Block> {
+    let size = |rests: &[Rest]| rests.iter().map(|rest| rest.size).sum();
+    let (files, mut left) = area.cut(tree.size(folder), size(rests));
+    let mut blocks = classic(tree, folder, files, style);
+    for (index, &rest) in rests.iter().enumerate() {
+        let (rect, after) = left.cut(rest.size, size(&rests[index + 1..]));
+        left = after;
+        if rest.size > 0 && !rect.is_empty() {
+            blocks.push(Block {
+                rect,
+                depth: tree.depth(folder),
+                content: Content::Rest(rest),
+            });
+        }
+    }
+    blocks
 }
 
 /// The innermost block at a point.

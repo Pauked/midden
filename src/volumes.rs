@@ -6,6 +6,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr;
 
+use crate::disk::Space;
+
 const VOLUMES: &str = "/Volumes";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +25,16 @@ pub fn drives() -> Vec<Drive> {
     let mut drives: Vec<Drive> = mounted().iter().filter_map(drive).collect();
     drives.sort_by_key(|drive| (drive.path != Path::new("/"), drive.name.to_lowercase()));
     drives
+}
+
+/// The space on the drive at `root`, if it is one.
+#[must_use]
+pub fn space(drives: &[Drive], root: &Path) -> Option<Space> {
+    let drive = drives.iter().find(|drive| drive.path == root)?;
+    Some(Space {
+        total: drive.total,
+        free: drive.free,
+    })
 }
 
 /// Whether the drive a path is on is there, judged without looking at the disk.

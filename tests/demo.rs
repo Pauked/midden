@@ -7,13 +7,14 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use eframe::egui::{Key, Modifiers, vec2};
+use eframe::egui::{Event, Key, Modifiers, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use midden::app::App;
 use midden::config::{Config, Environment};
 use midden::demo::{self, DemoDisk};
 use midden::disk::Disk;
+use midden::keys::Command;
 use midden::tree::{SharedTree, Tree};
 use tempfile::{TempDir, tempdir};
 
@@ -116,10 +117,13 @@ fn files_of_one_kind_differ_in_size() -> TestResult {
 }
 
 #[test]
-fn drives_are_as_full_as_the_scan_says() -> TestResult {
+fn drives_are_as_full_as_the_scan_says_but_for_the_hidden_part() -> TestResult {
     for drive in demo::drives() {
         let tree = scan(drive.path.to_str().ok_or("not text")?)?;
-        assert_eq!(tree.size(tree.root()), drive.total - drive.free);
+        let used = drive.total - drive.free;
+        let hidden = used - tree.size(tree.root());
+        let is_main = drive.path == Path::new("/");
+        assert_eq!(hidden, if is_main { demo::NOT_IN_SCAN } else { 0 });
     }
     Ok(())
 }
@@ -136,5 +140,42 @@ fn the_config_file_picks_the_demo_and_rejects_anything_else() -> TestResult {
     assert_eq!(environment("")?, Environment::Prod);
     assert!(environment("environment = \"dmeo\"").is_err());
     assert!(environment("enviroment = \"demo\"").is_err());
+    Ok(())
+}
+
+/// Whether pointing anywhere on the map says this at the bottom.
+fn can_point_at(harness: &mut Harness<'_, App>, text: &str) -> bool {
+    let places = (0..20).flat_map(|x| (0..10).map(move |y| (x, y)));
+    places.into_iter().any(|(x, y)| {
+        let place = pos2(20.0 + x as f32 * 40.0, 100.0 + y as f32 * 55.0);
+        harness.event(Event::PointerMoved(place));
+        harness.run_steps(2);
+        harness.query_by_label_contains(text).is_some()
+    })
+}
+
+#[test]
+fn a_whole_disk_shows_its_free_space_and_what_the_scan_missed() -> TestResult {
+    let folder = tempdir()?;
+    let mut harness = window(&folder)?;
+    harness.state_mut().open(Path::new("/"));
+    wait(&mut harness);
+    let missed = "24.0 GB not in this scan";
+    assert!(harness.query_by_label_contains(missed).is_some());
+    assert!(can_point_at(&mut harness, "Free space"));
+    assert!(can_point_at(&mut harness, "Not in this scan"));
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::E);
+    harness.run_steps(3);
+    assert!(!can_point_at(&mut harness, "Free space"));
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::E);
+    harness.run_steps(3);
+
+    // It belongs to the disk, not to a folder on it.
+    assert!(harness.state().offers(Command::ToggleWholeDisk));
+    harness.state_mut().open(Path::new("/Users"));
+    wait(&mut harness);
+    assert!(!harness.state().offers(Command::ToggleWholeDisk));
+    assert!(!can_point_at(&mut harness, "Free space"));
     Ok(())
 }

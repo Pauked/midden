@@ -22,9 +22,32 @@ pub fn format(bytes: u64) -> String {
     )
 }
 
+/// `1,423,563`.
+#[must_use]
+pub fn count(number: u64) -> String {
+    let digits = number.to_string();
+    let mut text = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
-    use super::format;
+    use super::{count, format};
+
+    #[test]
+    fn counts_have_a_comma_every_three_digits() {
+        assert_eq!(count(0), "0");
+        assert_eq!(count(999), "999");
+        assert_eq!(count(1_000), "1,000");
+        assert_eq!(count(123_456), "123,456");
+        assert_eq!(count(1_423_563), "1,423,563");
+    }
 
     #[test]
     fn sizes_use_the_largest_unit_that_fits() {

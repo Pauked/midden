@@ -15,6 +15,7 @@ mod list;
 mod map;
 mod path_bar;
 pub mod query;
+mod rest;
 pub mod scan;
 pub mod session;
 pub mod settings;

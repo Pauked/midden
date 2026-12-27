@@ -11,10 +11,11 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::disk::Space;
 use crate::tree::{FolderId, SharedTree, Tree};
 
 /// Change the number when the layout of the file changes.
-const MAGIC: &[u8] = b"midden scan 1\n";
+const MAGIC: &[u8] = b"midden scan 2\n";
 const EXTENSION: &str = "scan";
 /// How many folders to remember. A drive with millions of files takes hundreds
 /// of megabytes.
@@ -31,6 +32,8 @@ pub struct Saved {
     pub tree: Tree,
     /// How many files and folders the scan could not read.
     pub unreadable: usize,
+    /// As it was at the time, if it was a whole drive.
+    pub space: Option<Space>,
     pub time: SystemTime,
 }
 
@@ -51,20 +54,27 @@ impl Cache {
     pub fn load(&self, root: &Path) -> Option<Saved> {
         let time = self.saved_at(root)?;
         let bytes = fs::read(self.file(root)?).ok()?;
-        let (tree, unreadable) = decode(&bytes)?;
+        let (tree, unreadable, space) = decode(&bytes)?;
         // Two paths could, just possibly, share a file name.
         (tree.path(tree.root()) == root).then_some(Saved {
             tree,
             unreadable,
+            space,
             time,
         })
     }
 
     /// Keeps a scan finished at `time` in place of the last one of the same folder.
-    pub fn save(&self, tree: &SharedTree, unreadable: usize, time: SystemTime) -> io::Result<()> {
+    pub fn save(
+        &self,
+        tree: &SharedTree,
+        unreadable: usize,
+        space: Option<Space>,
+        time: SystemTime,
+    ) -> io::Result<()> {
         let (root, bytes) = {
             let tree = tree.lock();
-            (tree.path(tree.root()), encode(&tree, unreadable)?)
+            (tree.path(tree.root()), encode(&tree, unreadable, space)?)
         };
         let (Some(folder), Some(file)) = (&self.0, self.file(&root)) else {
             return Ok(());
@@ -109,9 +119,13 @@ fn forget_oldest(folder: &Path) -> io::Result<()> {
 }
 
 /// The tree in the order it was found, so a folder comes before what is in it.
-fn encode(tree: &Tree, unreadable: usize) -> io::Result<Vec<u8>> {
+fn encode(tree: &Tree, unreadable: usize, space: Option<Space>) -> io::Result<Vec<u8>> {
     let mut bytes = MAGIC.to_vec();
     bytes.extend((unreadable as u64).to_le_bytes());
+    // No drive has no size, so zeros mean it was not one.
+    let Space { total, free } = space.unwrap_or(Space { total: 0, free: 0 });
+    bytes.extend(total.to_le_bytes());
+    bytes.extend(free.to_le_bytes());
     for id in tree.nodes() {
         let name = tree.name(id).as_bytes();
         let parent = tree.parent(id).unwrap_or(id).index();
@@ -130,13 +144,17 @@ fn encode(tree: &Tree, unreadable: usize) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn decode(bytes: &[u8]) -> Option<(Tree, usize)> {
+fn decode(bytes: &[u8]) -> Option<(Tree, usize, Option<Space>)> {
     let (contents, expected) = bytes.split_last_chunk::<8>()?;
     if checksum(contents) != u64::from_le_bytes(*expected) {
         return None;
     }
     let mut rest = contents.strip_prefix(MAGIC)?;
     let unreadable = u64::from_le_bytes(take(&mut rest)?);
+    let space = Space {
+        total: u64::from_le_bytes(take(&mut rest)?),
+        free: u64::from_le_bytes(take(&mut rest)?),
+    };
 
     let mut tree: Option<Tree> = None;
     // Where each folder went, by its place in the file.
@@ -164,7 +182,8 @@ fn decode(bytes: &[u8]) -> Option<(Tree, usize)> {
     }
     let mut tree = tree?;
     tree.sort();
-    Some((tree, usize::try_from(unreadable).ok()?))
+    let space = (space.total > 0).then_some(space);
+    Some((tree, usize::try_from(unreadable).ok()?, space))
 }
 
 fn take<const N: usize>(rest: &mut &[u8]) -> Option<[u8; N]> {

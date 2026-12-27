@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.10
+
+### Added
+
+- A drive's free space is on the map, beside its files, so the map shows how full the drive is
+- "Not in this scan": how much is in use that the scan didn't find, such as snapshots, other volumes on the same disk and folders midden may not read. During a scan it is what is still to come
+- "Free Space" button, menu item and `Command-E` to show or hide both
+
+### Changed
+
+- Counts have commas: "1,423,563 files"
+- Saved scans also keep how full the drive was, so older ones are ignored and each folder is scanned afresh once
+
 ## 0.0.9
 
 ### Added
