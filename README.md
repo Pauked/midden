@@ -6,7 +6,8 @@ rectangle, sized by the space it uses.
 A midden is an old rubbish heap, the kind archaeologists dig through to see
 what people kept.
 
-**Status:** early. It scans a folder and shows a map you can zoom. macOS only.
+**Status:** early. It scans a folder and shows a map you can zoom, which fills in as
+the scan runs, beside a list of what is in it. macOS only.
 
 ## Quick start
 
@@ -17,11 +18,12 @@ cargo run --release -- ~/Documents    # any folder or disk; it is only read
 
 | Do | To |
 |---|---|
-| Point at a block | See its path and size at the bottom |
+| Point at a block or a row in the list | See its path and size at the bottom |
 | Click | Select it |
 | Double-click a folder, or `Zoom In` | Show that folder on its own |
 | `Esc`, `Backspace` or `Zoom Out` | Go up a folder |
 | `Zoom Full` | Go back to the start |
+| `List` | Hide or show the list |
 
 Sizes are the space used on disk. A file with several hard links is counted
 once, links are not followed, and other disks mounted inside the folder are

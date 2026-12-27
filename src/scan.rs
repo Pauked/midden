@@ -1,51 +1,23 @@
 //! Reads the sizes of everything in a folder. Never writes anything.
 //!
 //! Several threads list folders at once, because a scan spends nearly all its
-//! time waiting for the disk. One thread puts what they find into the tree, so
-//! the tree needs no locks.
+//! time waiting for the disk. One thread puts what they find into the tree, a
+//! folder at a time, so the tree can be shown while it grows.
 
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 
 use crate::bulk::{Buffer, Folder, Kind, Listing};
-use crate::tree::{FolderId, Tree, TreeBuilder};
+use crate::tree::{FolderId, SharedTree};
 
 /// More than this was no faster on an SSD.
 const THREADS: usize = 8;
 /// macOS shows the main disk's files at `/` and again here.
 const SECOND_VIEW: &str = "/System/Volumes/Data";
-
-/// What a scan has found so far, for showing while it runs.
-#[derive(Debug, Default)]
-pub struct Progress {
-    files: AtomicU64,
-    bytes: AtomicU64,
-}
-
-impl Progress {
-    #[must_use]
-    pub fn files(&self) -> u64 {
-        self.files.load(Ordering::Relaxed)
-    }
-
-    #[must_use]
-    pub fn bytes(&self) -> u64 {
-        self.bytes.load(Ordering::Relaxed)
-    }
-}
-
-#[derive(Debug)]
-pub struct Scan {
-    pub tree: Tree,
-    pub files: u64,
-    /// Files and folders that could not be read, so are missing from the sizes.
-    pub unreadable: Vec<PathBuf>,
-}
 
 #[derive(Debug, thiserror::Error)]
 #[error("can't read {path}: {source}")]
@@ -54,10 +26,14 @@ pub struct ScanError {
     source: io::Error,
 }
 
-/// Scans `root` and everything below it on the same volume. Sizes are the space
+/// Adds `root` and everything below it on the same volume to `tree`, then sorts
+/// it. Returns the files and folders that could not be read, so are missing
+/// from the sizes.
+///
+/// Sizes are the space
 /// used on disk; symbolic links are not followed, and a file with several hard
 /// links is counted once.
-pub fn scan(root: &Path, progress: &Progress) -> Result<Scan, ScanError> {
+pub fn scan(root: &Path, tree: &SharedTree) -> Result<Vec<PathBuf>, ScanError> {
     let error = |source| ScanError {
         path: root.to_owned(),
         source,
@@ -78,8 +54,7 @@ pub fn scan(root: &Path, progress: &Progress) -> Result<Scan, ScanError> {
         drop(results);
         let collector = Collector {
             root,
-            builder: TreeBuilder::new(root),
-            progress,
+            tree,
             jobs,
             waiting: 0,
             linked: HashSet::new(),
@@ -125,8 +100,7 @@ fn list(path: &Path, volume: u64, buffer: &mut Buffer) -> io::Result<Option<List
 /// Builds the tree from what the threads find, and tells them where to look next.
 struct Collector<'a> {
     root: &'a Path,
-    builder: TreeBuilder,
-    progress: &'a Progress,
+    tree: &'a SharedTree,
     jobs: Sender<Job>,
     /// Folders handed out and not yet back.
     waiting: usize,
@@ -136,8 +110,8 @@ struct Collector<'a> {
 }
 
 impl Collector<'_> {
-    fn collect(mut self, found: &Receiver<Found>) -> io::Result<Scan> {
-        let top = self.builder.root();
+    fn collect(mut self, found: &Receiver<Found>) -> io::Result<Vec<PathBuf>> {
+        let top = self.tree.lock().top();
         self.look_in(self.root.to_owned(), top)?;
         while self.waiting > 0 {
             let Found { job, listing } = found.recv().map_err(io::Error::other)?;
@@ -148,11 +122,8 @@ impl Collector<'_> {
                 Err(_) => self.unreadable.push(job.path),
             }
         }
-        Ok(Scan {
-            tree: self.builder.finish(),
-            files: self.progress.files(),
-            unreadable: self.unreadable,
-        })
+        self.tree.lock().sort();
+        Ok(self.unreadable)
     }
 
     fn look_in(&mut self, path: PathBuf, folder: FolderId) -> io::Result<()> {
@@ -166,13 +137,13 @@ impl Collector<'_> {
         if listing.is_partial {
             self.unreadable.push(job.path.clone());
         }
-        let (mut files, mut bytes) = (0, 0);
+        let mut tree = self.tree.lock();
         for entry in listing.entries {
             match entry.kind {
                 Kind::Folder => {
                     let path = job.path.join(&entry.name);
                     if !is_second_view(self.root, &path) {
-                        let folder = self.builder.add_folder(job.folder, entry.name);
+                        let folder = tree.add_folder(job.folder, entry.name);
                         self.look_in(path, folder)?;
                     }
                 }
@@ -180,15 +151,11 @@ impl Collector<'_> {
                     if links > 1 && !self.linked.insert(id) {
                         continue;
                     }
-                    self.builder.add_file(job.folder, entry.name, size);
-                    files += 1;
-                    bytes += size;
+                    tree.add_file(job.folder, entry.name, size);
                 }
                 Kind::Unreadable => self.unreadable.push(job.path.join(&entry.name)),
             }
         }
-        self.progress.files.fetch_add(files, Ordering::Relaxed);
-        self.progress.bytes.fetch_add(bytes, Ordering::Relaxed);
         Ok(())
     }
 }

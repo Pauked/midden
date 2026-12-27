@@ -111,13 +111,15 @@ struct Classic<'a> {
 
 impl Classic<'_> {
     fn contents(&mut self, folder: NodeId, area: Rect, depth: usize) {
-        let items: Vec<NodeId> = self
+        let mut items: Vec<NodeId> = self
             .tree
             .children(folder)
             .iter()
             .copied()
             .filter(|&item| self.tree.size(item) > 0)
             .collect();
+        // Only costs anything during a scan: a finished tree is sorted already.
+        items.sort_by(|&a, &b| self.tree.largest_first(a, b));
         self.fill(&items, area, depth);
     }
 

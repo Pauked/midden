@@ -1,30 +1,20 @@
 //! Which folder is on show and what is selected.
 
-use std::path::PathBuf;
-
 use crate::tree::{NodeId, Tree};
 
 #[derive(Debug)]
 pub struct View {
-    tree: Tree,
     folder: NodeId,
     selected: Option<NodeId>,
 }
 
 impl View {
     #[must_use]
-    pub fn new(tree: Tree) -> Self {
-        let folder = tree.root();
+    pub fn new(tree: &Tree) -> Self {
         Self {
-            tree,
-            folder,
+            folder: tree.root(),
             selected: None,
         }
-    }
-
-    #[must_use]
-    pub fn tree(&self) -> &Tree {
-        &self.tree
     }
 
     #[must_use]
@@ -42,47 +32,38 @@ impl View {
     }
 
     #[must_use]
-    pub fn can_zoom_in(&self) -> bool {
-        self.selected.is_some_and(|node| self.can_open(node))
+    pub fn can_zoom_in(&self, tree: &Tree) -> bool {
+        self.selected.is_some_and(|node| can_open(tree, node))
     }
 
     #[must_use]
-    pub fn can_zoom_out(&self) -> bool {
-        self.folder != self.tree.root()
+    pub fn can_zoom_out(&self, tree: &Tree) -> bool {
+        self.folder != tree.root()
     }
 
     /// Shows the selected folder on its own.
-    pub fn zoom_in(&mut self) {
-        if let Some(node) = self.selected.filter(|&node| self.can_open(node)) {
+    pub fn zoom_in(&mut self, tree: &Tree) {
+        if let Some(node) = self.selected.filter(|&node| can_open(tree, node)) {
             self.show(node);
         }
     }
 
-    pub fn zoom_out(&mut self) {
-        if let Some(parent) = self.tree.parent(self.folder) {
+    pub fn zoom_out(&mut self, tree: &Tree) {
+        if let Some(parent) = tree.parent(self.folder) {
             self.show(parent);
         }
     }
 
-    pub fn zoom_full(&mut self) {
-        self.show(self.tree.root());
-    }
-
-    /// Where a file or folder is on the disk. The root is named by its full path.
-    #[must_use]
-    pub fn path(&self, node: NodeId) -> PathBuf {
-        let mut nodes: Vec<NodeId> =
-            std::iter::successors(Some(node), |&node| self.tree.parent(node)).collect();
-        nodes.reverse();
-        nodes.iter().map(|&node| self.tree.name(node)).collect()
-    }
-
-    fn can_open(&self, node: NodeId) -> bool {
-        self.tree.is_folder(node) && self.tree.size(node) > 0
+    pub fn zoom_full(&mut self, tree: &Tree) {
+        self.show(tree.root());
     }
 
     fn show(&mut self, folder: NodeId) {
         self.folder = folder;
         self.selected = None;
     }
+}
+
+fn can_open(tree: &Tree, node: NodeId) -> bool {
+    tree.is_folder(node) && tree.size(node) > 0
 }

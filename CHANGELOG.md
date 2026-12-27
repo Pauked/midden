@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.3
+
+### Added
+
+- The map fills in while the scan runs, redrawn once a second. You can select and zoom straight away, and you keep your place when the scan ends
+- A list of what is in the folder on show, largest first, with sizes. It names even the files too small for the map. Click a row to select it, double-click a folder to open it, and point at a row to see its block outlined. The `List` button hides it
+- The bottom line shows how much the scan has found so far
+- Notes on what became of SpaceMonger after 1.4
+
 ## 0.0.2
 
 ### Changed

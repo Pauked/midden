@@ -1,33 +1,45 @@
-use midden::tree::TreeBuilder;
+use midden::tree::Tree;
 
 #[test]
-fn folder_sizes_add_up_through_every_level() {
-    let mut builder = TreeBuilder::new("disk");
-    let outer = builder.add_folder(builder.root(), "outer");
-    let inner = builder.add_folder(outer, "inner");
-    builder.add_file(inner, "a", 5);
-    builder.add_file(outer, "b", 7);
-    builder.add_file(builder.root(), "c", 11);
-    let tree = builder.finish();
+fn folder_sizes_are_right_as_soon_as_a_file_is_added() {
+    let mut tree = Tree::new("disk");
+    let outer = tree.add_folder(tree.top(), "outer");
+    let inner = tree.add_folder(outer, "inner");
+    tree.add_file(inner, "a", 5);
+    tree.add_file(outer, "b", 7);
+    tree.add_file(tree.top(), "c", 11);
 
     assert_eq!(tree.size(inner.node()), 5);
     assert_eq!(tree.size(outer.node()), 12);
     assert_eq!(tree.size(tree.root()), 23);
+    assert_eq!(tree.files(), 3);
 }
 
 #[test]
 fn children_are_largest_first_and_ties_go_by_name() {
-    let mut builder = TreeBuilder::new("disk");
-    let root = builder.root();
-    let folder = builder.add_folder(root, "folder");
-    builder.add_file(folder, "inside", 50);
-    let zebra = builder.add_file(root, "zebra", 10);
-    let apple = builder.add_file(root, "apple", 10);
-    let big = builder.add_file(root, "big", 90);
-    let tree = builder.finish();
+    let mut tree = Tree::new("disk");
+    let root = tree.top();
+    let folder = tree.add_folder(root, "folder");
+    tree.add_file(folder, "inside", 50);
+    let zebra = tree.add_file(root, "zebra", 10);
+    let apple = tree.add_file(root, "apple", 10);
+    let big = tree.add_file(root, "big", 90);
+    tree.sort();
 
     assert_eq!(
         tree.children(tree.root()),
         [big, folder.node(), apple, zebra]
     );
+}
+
+#[test]
+fn finds_which_item_in_a_folder_holds_something_deeper() {
+    let mut tree = Tree::new("disk");
+    let outer = tree.add_folder(tree.top(), "outer");
+    let inner = tree.add_folder(outer, "inner");
+    let file = tree.add_file(inner, "file", 5);
+
+    assert_eq!(tree.item_holding(tree.root(), file), Some(outer.node()));
+    assert_eq!(tree.item_holding(inner.node(), file), Some(file));
+    assert_eq!(tree.item_holding(inner.node(), outer.node()), None);
 }

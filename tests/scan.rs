@@ -3,13 +3,25 @@ use std::error::Error;
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use midden::scan::{Progress, Scan, scan};
-use midden::tree::NodeId;
+use midden::scan::{self, ScanError};
+use midden::tree::{NodeId, SharedTree, Tree};
 use tempfile::tempdir;
 
 type TestResult = Result<(), Box<dyn Error>>;
+
+struct Scan {
+    tree: Tree,
+    unreadable: Vec<PathBuf>,
+}
+
+fn scan(root: &Path) -> Result<Scan, ScanError> {
+    let shared = SharedTree::new(Tree::new(root));
+    let unreadable = scan::scan(root, &shared)?;
+    let tree = std::mem::replace(&mut *shared.lock(), Tree::new(""));
+    Ok(Scan { tree, unreadable })
+}
 
 fn child(scan: &Scan, parent: NodeId, name: &str) -> Option<NodeId> {
     let tree = &scan.tree;
@@ -27,8 +39,7 @@ fn finds_files_at_every_level_with_the_space_they_use() -> TestResult {
     fs::create_dir_all(disk.path().join("outer/inner"))?;
     fs::write(disk.path().join("top"), vec![1; 10_000])?;
     fs::write(disk.path().join("outer/inner/deep"), vec![1; 50_000])?;
-    let progress = Progress::default();
-    let scan = scan(disk.path(), &progress)?;
+    let scan = scan(disk.path())?;
 
     let root = scan.tree.root();
     let top = space_used(&disk.path().join("top"))?;
@@ -43,8 +54,9 @@ fn finds_files_at_every_level_with_the_space_they_use() -> TestResult {
         Some(deep)
     );
     assert_eq!(scan.tree.size(root), top + deep);
-    assert_eq!((progress.files(), progress.bytes()), (2, top + deep));
-    assert_eq!(scan.files, 2);
+    assert_eq!(scan.tree.files(), 2);
+    let children = scan.tree.children(root);
+    assert!(children.is_sorted_by_key(|&n| std::cmp::Reverse(scan.tree.size(n))));
     Ok(())
 }
 
@@ -53,7 +65,7 @@ fn counts_a_hard_linked_file_once() -> TestResult {
     let disk = tempdir()?;
     fs::write(disk.path().join("one"), vec![1; 10_000])?;
     fs::hard_link(disk.path().join("one"), disk.path().join("two"))?;
-    let scan = scan(disk.path(), &Progress::default())?;
+    let scan = scan(disk.path())?;
 
     assert_eq!(
         scan.tree.size(scan.tree.root()),
@@ -69,7 +81,7 @@ fn does_not_follow_symbolic_links() -> TestResult {
     fs::write(elsewhere.path().join("big"), vec![1; 50_000])?;
     symlink(elsewhere.path(), disk.path().join("folder link"))?;
     symlink(disk.path(), disk.path().join("loop"))?;
-    let scan = scan(disk.path(), &Progress::default())?;
+    let scan = scan(disk.path())?;
 
     assert_eq!(scan.tree.size(scan.tree.root()), 0);
     Ok(())
@@ -82,7 +94,7 @@ fn reports_folders_it_cannot_read_and_carries_on() -> TestResult {
     fs::create_dir(&locked)?;
     fs::write(disk.path().join("readable"), vec![1; 10_000])?;
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o000))?;
-    let result = scan(disk.path(), &Progress::default());
+    let result = scan(disk.path());
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o700))?;
     let scan = result?;
 
@@ -94,7 +106,7 @@ fn reports_folders_it_cannot_read_and_carries_on() -> TestResult {
 #[test]
 fn a_missing_root_is_an_error() -> TestResult {
     let disk = tempdir()?;
-    assert!(scan(&disk.path().join("missing"), &Progress::default()).is_err());
+    assert!(scan(&disk.path().join("missing")).is_err());
     Ok(())
 }
 
@@ -105,7 +117,7 @@ fn finds_every_file_in_a_very_full_folder() -> TestResult {
     for number in 0..3000 {
         fs::write(disk.path().join(format!("{number:0>200}")), [1])?;
     }
-    let scan = scan(disk.path(), &Progress::default())?;
+    let scan = scan(disk.path())?;
 
     let tree = &scan.tree;
     let names: HashSet<_> = tree

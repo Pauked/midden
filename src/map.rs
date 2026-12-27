@@ -1,7 +1,7 @@
 //! Draws the blocks: flat colours with a light and a dark edge, as SpaceMonger
 //! had them.
 
-use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, pos2, vec2};
+use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, StrokeKind, pos2, vec2};
 
 use crate::layout::{self, Block, Content};
 use crate::size;
@@ -42,6 +42,27 @@ impl Screen {
     }
 }
 
+/// The colour of blocks this many folders deep.
+#[must_use]
+pub fn level_colour(depth: usize) -> Color32 {
+    LEVELS[depth % LEVELS.len()]
+}
+
+/// Outlines one item's block, if it has one, to find it from the list.
+pub fn paint_outline(painter: &Painter, screen: &Screen, blocks: &[Block], node: NodeId) {
+    let mut blocks = blocks.iter();
+    if let Some(block) = blocks.find(|block| block.content.node() == Some(node)) {
+        let rect = screen.rect(block.rect);
+        painter.rect_stroke(rect, 0.0, (5.0, Color32::BLACK), StrokeKind::Inside);
+        painter.rect_stroke(
+            rect.shrink(1.0),
+            0.0,
+            (3.0, Color32::WHITE),
+            StrokeKind::Inside,
+        );
+    }
+}
+
 pub fn paint(
     painter: &Painter,
     screen: &Screen,
@@ -52,7 +73,7 @@ pub fn paint(
     let line = screen.pixels_per_point.round().max(1.0) / screen.pixels_per_point;
     for block in blocks {
         let node = block.content.node();
-        let colour = LEVELS[block.depth % LEVELS.len()];
+        let colour = level_colour(block.depth);
         let is_selected = node.is_some() && node == selected;
         let rect = screen.rect(block.rect);
         // One line wider than the block, so neighbours share their outline.

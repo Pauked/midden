@@ -1,0 +1,186 @@
+//! What is in the folder on show, as a list beside the map. It names even the
+//! files the map has no room for.
+
+use eframe::egui::{
+    Align2, Color32, FontId, Id, Rect, ScrollArea, Sense, Shape, TextStyle, TextWrapMode, Ui,
+    WidgetInfo, WidgetText, accesskit::Role, pos2, vec2,
+};
+
+use crate::app::REDRAW_EVERY;
+use crate::map;
+use crate::size;
+use crate::tree::{NodeId, Tree};
+use crate::view::View;
+
+const ROW_HEIGHT: f32 = 20.0;
+/// Room for the triangle that marks a folder.
+const MARK_WIDTH: f32 = 16.0;
+
+#[derive(Default)]
+pub struct List {
+    order: Option<Order>,
+    /// Whether to scroll to the selected row when next drawn.
+    reveals_selected: bool,
+}
+
+/// What is in one folder, largest first. Kept, because sorting a very full
+/// folder for every frame would be slow.
+struct Order {
+    folder: NodeId,
+    items: Vec<NodeId>,
+    time: f64,
+}
+
+/// What the pointer is doing in the list.
+#[derive(Default)]
+pub struct Pointer {
+    pub on: Option<NodeId>,
+    pub clicked: bool,
+    pub double_clicked: bool,
+}
+
+impl List {
+    pub fn reveal_selected(&mut self) {
+        self.reveals_selected = true;
+    }
+
+    /// Sorts again when next drawn.
+    pub fn refresh(&mut self) {
+        self.order = None;
+    }
+
+    pub fn draw(&mut self, ui: &mut Ui, tree: &Tree, view: &View, is_scanning: bool) -> Pointer {
+        let folder = view.folder();
+        self.put_in_order(tree, folder, is_scanning, ui.input(|input| input.time));
+        let items = self.order.as_ref().map_or(&[][..], |order| &order.items);
+        let marked = view
+            .selected()
+            .and_then(|node| tree.item_holding(folder, node));
+        let reveal = std::mem::take(&mut self.reveals_selected)
+            .then(|| items.iter().position(|&item| Some(item) == marked))
+            .flatten();
+
+        let mut pointer = Pointer::default();
+        ScrollArea::vertical()
+            // Each folder starts at its top.
+            .id_salt(folder)
+            .auto_shrink(false)
+            .show_viewport(ui, |ui, visible| {
+                ui.set_height(items.len() as f32 * ROW_HEIGHT);
+                let area = ui.max_rect();
+                let row = |index: usize| {
+                    let corner = pos2(area.left(), area.top() + index as f32 * ROW_HEIGHT);
+                    Rect::from_min_size(corner, vec2(area.width(), ROW_HEIGHT))
+                };
+                if let Some(index) = reveal {
+                    ui.scroll_to_rect(row(index), None);
+                }
+                // Only the rows in sight, so a very full folder costs no more.
+                let first = (visible.top() / ROW_HEIGHT).floor() as usize;
+                let last = (visible.bottom() / ROW_HEIGHT).ceil() as usize;
+                let colour = map::level_colour(tree.depth(folder));
+                let in_sight = items.iter().enumerate().take(last).skip(first);
+                for (index, &item) in in_sight {
+                    let share = tree.size(item) as f32 / tree.size(folder).max(1) as f32;
+                    let look = Look {
+                        rect: row(index),
+                        bar: colour,
+                        share,
+                        is_marked: Some(item) == marked,
+                    };
+                    draw_row(ui, tree, item, &look, &mut pointer);
+                }
+            });
+        pointer
+    }
+
+    fn put_in_order(&mut self, tree: &Tree, folder: NodeId, is_scanning: bool, time: f64) {
+        let is_current = self.order.as_ref().is_some_and(|order| {
+            let is_due = order.items.is_empty() || time - order.time >= REDRAW_EVERY;
+            order.folder == folder && !(is_scanning && is_due)
+        });
+        if !is_current {
+            let mut items = tree.children(folder).to_vec();
+            items.sort_by(|&a, &b| tree.largest_first(a, b));
+            self.order = Some(Order {
+                folder,
+                items,
+                time,
+            });
+        }
+    }
+}
+
+struct Look {
+    rect: Rect,
+    bar: Color32,
+    /// How much of the folder this item is, from 0 to 1.
+    share: f32,
+    is_marked: bool,
+}
+
+fn draw_row(ui: &Ui, tree: &Tree, item: NodeId, look: &Look, pointer: &mut Pointer) {
+    let rect = look.rect;
+    let response = ui.interact(rect, Id::unique(("row", item)), Sense::click());
+    let name = tree.name(item).to_string_lossy();
+    let size = size::format(tree.size(item));
+    response.widget_info(|| {
+        WidgetInfo::selected(
+            Role::Button,
+            true,
+            look.is_marked,
+            format!("{name}, {size}"),
+        )
+    });
+    if response.hovered() {
+        pointer.on = Some(item);
+        pointer.clicked = response.clicked();
+        pointer.double_clicked = response.double_clicked();
+    }
+
+    let visuals = ui.visuals();
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    if look.is_marked {
+        painter.rect_filled(rect, 0.0, visuals.selection.bg_fill);
+    } else if response.hovered() {
+        painter.rect_filled(rect, 0.0, visuals.widgets.hovered.weak_bg_fill);
+    }
+    let bar = rect.shrink2(vec2(0.0, 2.0));
+    painter.rect_filled(
+        bar.with_max_x(bar.left() + bar.width() * look.share.min(1.0)),
+        0.0,
+        look.bar.gamma_multiply(0.35),
+    );
+
+    let colour = if look.is_marked {
+        visuals.strong_text_color()
+    } else {
+        visuals.text_color()
+    };
+    let middle = rect.center().y;
+    if tree.is_folder(item) {
+        let left = rect.left() + 5.0;
+        let triangle = vec![
+            pos2(left, middle - 4.0),
+            pos2(left + 6.0, middle),
+            pos2(left, middle + 4.0),
+        ];
+        painter.add(Shape::convex_polygon(triangle, colour, (0.0, colour)));
+    }
+    let font: FontId = TextStyle::Body.resolve(ui.style());
+    let size_text = painter.text(
+        pos2(rect.right() - 4.0, middle),
+        Align2::RIGHT_CENTER,
+        size,
+        font,
+        colour,
+    );
+    let left = rect.left() + MARK_WIDTH;
+    let galley = WidgetText::from(name.into_owned()).into_galley(
+        ui,
+        Some(TextWrapMode::Truncate),
+        size_text.left() - 8.0 - left,
+        TextStyle::Body,
+    );
+    painter.galley(pos2(left, middle - galley.size().y / 2.0), galley, colour);
+}

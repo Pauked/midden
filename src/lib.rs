@@ -3,6 +3,7 @@
 pub mod app;
 mod bulk;
 pub mod layout;
+mod list;
 mod map;
 pub mod scan;
 pub mod size;

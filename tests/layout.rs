@@ -1,16 +1,16 @@
 use midden::layout::{Block, Content, Rect, Style, block_at, classic};
-use midden::tree::{Tree, TreeBuilder};
+use midden::tree::Tree;
 
 fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect {
     Rect { x, y, w, h }
 }
 
 fn files(sizes: &[u64]) -> Tree {
-    let mut builder = TreeBuilder::new("disk");
+    let mut tree = Tree::new("disk");
     for (index, &size) in sizes.iter().enumerate() {
-        builder.add_file(builder.root(), format!("file {index:04}"), size);
+        tree.add_file(tree.top(), format!("file {index:04}"), size);
     }
-    builder.finish()
+    tree
 }
 
 fn lay_out(tree: &Tree, area: Rect) -> Vec<Block> {
@@ -54,11 +54,20 @@ fn each_item_goes_to_the_smaller_group() {
 }
 
 #[test]
+fn a_tree_still_being_scanned_looks_the_same_as_a_sorted_one() {
+    let area = rect(0, 0, 640, 480);
+    let mut tree = files(&[1, 700, 20, 700, 5, 300, 90]);
+    let unsorted = lay_out(&tree, area);
+    tree.sort();
+    assert_eq!(unsorted, lay_out(&tree, area));
+}
+
+#[test]
 fn a_folder_keeps_room_for_its_title_and_border() {
-    let mut builder = TreeBuilder::new("disk");
-    let folder = builder.add_folder(builder.root(), "folder");
-    let file = builder.add_file(folder, "file", 10);
-    let blocks = lay_out(&builder.finish(), rect(0, 0, 200, 100));
+    let mut tree = Tree::new("disk");
+    let folder = tree.add_folder(tree.top(), "folder");
+    let file = tree.add_file(folder, "file", 10);
+    let blocks = lay_out(&tree, rect(0, 0, 200, 100));
 
     assert_eq!(
         blocks,
@@ -87,11 +96,11 @@ fn items_without_room_share_one_block() {
 
 #[test]
 fn empty_files_and_folders_take_no_space() {
-    let mut builder = TreeBuilder::new("disk");
-    let file = builder.add_file(builder.root(), "file", 10);
-    builder.add_file(builder.root(), "empty file", 0);
-    builder.add_folder(builder.root(), "empty folder");
-    let blocks = lay_out(&builder.finish(), rect(0, 0, 100, 100));
+    let mut tree = Tree::new("disk");
+    let file = tree.add_file(tree.top(), "file", 10);
+    tree.add_file(tree.top(), "empty file", 0);
+    tree.add_folder(tree.top(), "empty folder");
+    let blocks = lay_out(&tree, rect(0, 0, 100, 100));
 
     assert_eq!(blocks.len(), 1);
     assert_eq!(blocks[0].content, Content::File(file));
@@ -106,11 +115,10 @@ fn nothing_is_drawn_for_an_empty_disk_or_a_closed_window() {
 
 #[test]
 fn zooming_in_keeps_the_real_depth() {
-    let mut builder = TreeBuilder::new("disk");
-    let outer = builder.add_folder(builder.root(), "outer");
-    let inner = builder.add_folder(outer, "inner");
-    builder.add_file(inner, "file", 10);
-    let tree = builder.finish();
+    let mut tree = Tree::new("disk");
+    let outer = tree.add_folder(tree.top(), "outer");
+    let inner = tree.add_folder(outer, "inner");
+    tree.add_file(inner, "file", 10);
 
     let whole = lay_out(&tree, rect(0, 0, 400, 300));
     let zoomed = classic(&tree, inner.node(), rect(0, 0, 400, 300), &Style::CLASSIC);
@@ -149,10 +157,10 @@ fn very_large_sizes_do_not_overflow() {
 
 #[test]
 fn pointing_finds_the_innermost_block() {
-    let mut builder = TreeBuilder::new("disk");
-    let folder = builder.add_folder(builder.root(), "folder");
-    let file = builder.add_file(folder, "file", 10);
-    let blocks = lay_out(&builder.finish(), rect(0, 0, 200, 100));
+    let mut tree = Tree::new("disk");
+    let folder = tree.add_folder(tree.top(), "folder");
+    let file = tree.add_file(folder, "file", 10);
+    let blocks = lay_out(&tree, rect(0, 0, 200, 100));
     let at = |x, y| block_at(&blocks, x, y).map(|block| block.content);
 
     assert_eq!(at(50, 5), Some(Content::Folder(folder.node())));

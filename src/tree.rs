@@ -1,12 +1,15 @@
 //! The folders and files found on a disk, with sizes added up and sorted.
 
+use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// A file or folder in a [`Tree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NodeId(usize);
 
-/// A folder in a [`TreeBuilder`]. Separate from [`NodeId`] so that nothing can
+/// A folder in a [`Tree`]. Separate from [`NodeId`] so that nothing can
 /// be added inside a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FolderId(NodeId);
@@ -27,14 +30,15 @@ struct Node {
     is_folder: bool,
 }
 
-/// Collects files and folders in any order; [`TreeBuilder::finish`] makes the
-/// [`Tree`].
+/// Everything found so far. Files and folders can be added in any order, and
+/// folder sizes are always up to date.
 #[derive(Debug)]
-pub struct TreeBuilder {
+pub struct Tree {
     nodes: Vec<Node>,
+    files: u64,
 }
 
-impl TreeBuilder {
+impl Tree {
     #[must_use]
     pub fn new(root_name: impl Into<OsString>) -> Self {
         Self {
@@ -45,16 +49,27 @@ impl TreeBuilder {
                 children: Vec::new(),
                 is_folder: true,
             }],
+            files: 0,
         }
     }
 
+    /// The root, for adding things to.
     #[must_use]
-    pub fn root(&self) -> FolderId {
-        FolderId(NodeId(0))
+    pub fn top(&self) -> FolderId {
+        FolderId(self.root())
     }
 
+    /// Adds a file, and its size to every folder it is in.
     pub fn add_file(&mut self, parent: FolderId, name: impl Into<OsString>, size: u64) -> NodeId {
-        self.add(parent, name.into(), size, false)
+        let id = self.add(parent, name.into(), size, false);
+        self.files += 1;
+        let mut above = Some(parent.0);
+        while let Some(folder) = above {
+            let folder = &mut self.nodes[folder.0];
+            folder.size += size;
+            above = folder.parent;
+        }
+        id
     }
 
     pub fn add_folder(&mut self, parent: FolderId, name: impl Into<OsString>) -> FolderId {
@@ -74,38 +89,28 @@ impl TreeBuilder {
         id
     }
 
-    /// Adds up folder sizes and sorts every folder, largest first. Equal sizes
-    /// go by name, so the picture never depends on the order files were found.
-    #[must_use]
-    pub fn finish(mut self) -> Tree {
-        // A child always comes after its parent, so going backwards means a
-        // folder's own total is complete before it is added to its parent.
-        for index in (1..self.nodes.len()).rev() {
-            let size = self.nodes[index].size;
-            if let Some(parent) = self.nodes[index].parent {
-                self.nodes[parent.0].size += size;
-            }
-        }
+    /// Puts what is in every folder in order, for when nothing more will be added.
+    pub fn sort(&mut self) {
         for index in 0..self.nodes.len() {
             let mut children = std::mem::take(&mut self.nodes[index].children);
-            children.sort_unstable_by(|a, b| {
-                let (a, b) = (&self.nodes[a.0], &self.nodes[b.0]);
-                b.size.cmp(&a.size).then_with(|| a.name.cmp(&b.name))
-            });
+            children.sort_by(|&a, &b| self.largest_first(a, b));
             self.nodes[index].children = children;
         }
-        Tree { nodes: self.nodes }
     }
-}
 
-/// A finished scan. Children are always sorted largest first, which the layout
-/// relies on.
-#[derive(Debug)]
-pub struct Tree {
-    nodes: Vec<Node>,
-}
+    /// Equal sizes go by name, so the picture never depends on the order files
+    /// were found.
+    #[must_use]
+    pub fn largest_first(&self, a: NodeId, b: NodeId) -> Ordering {
+        let (a, b) = (&self.nodes[a.0], &self.nodes[b.0]);
+        b.size.cmp(&a.size).then_with(|| a.name.cmp(&b.name))
+    }
 
-impl Tree {
+    #[must_use]
+    pub fn files(&self) -> u64 {
+        self.files
+    }
+
     #[must_use]
     pub fn root(&self) -> NodeId {
         NodeId(0)
@@ -132,15 +137,54 @@ impl Tree {
         self.nodes[id.0].parent
     }
 
-    /// What is directly inside a folder, largest first.
+    /// The node as a folder to add things to, if it is one.
+    #[must_use]
+    pub fn folder(&self, id: NodeId) -> Option<FolderId> {
+        self.is_folder(id).then_some(FolderId(id))
+    }
+
+    /// What is directly inside a folder: largest first once the tree is
+    /// sorted, and until then in the order it was found.
     #[must_use]
     pub fn children(&self, id: NodeId) -> &[NodeId] {
         &self.nodes[id.0].children
+    }
+
+    /// Where a node is on the disk. The root is named by its full path.
+    #[must_use]
+    pub fn path(&self, id: NodeId) -> PathBuf {
+        let mut nodes: Vec<NodeId> =
+            std::iter::successors(Some(id), |&node| self.parent(node)).collect();
+        nodes.reverse();
+        nodes.iter().map(|&node| self.name(node)).collect()
+    }
+
+    /// The item directly inside `folder` that is `id`, or that holds it.
+    #[must_use]
+    pub fn item_holding(&self, folder: NodeId, id: NodeId) -> Option<NodeId> {
+        std::iter::successors(Some(id), |&node| self.parent(node))
+            .find(|&node| self.parent(node) == Some(folder))
     }
 
     /// How many folders deep a node is; the root is 0.
     #[must_use]
     pub fn depth(&self, id: NodeId) -> usize {
         std::iter::successors(self.parent(id), |&parent| self.parent(parent)).count()
+    }
+}
+
+/// A tree that one thread adds to while another shows it.
+#[derive(Debug)]
+pub struct SharedTree(Mutex<Tree>);
+
+impl SharedTree {
+    #[must_use]
+    pub fn new(tree: Tree) -> Self {
+        Self(Mutex::new(tree))
+    }
+
+    /// Hold this only briefly: the other thread is kept waiting.
+    pub fn lock(&self) -> MutexGuard<'_, Tree> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

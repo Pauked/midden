@@ -1,5 +1,5 @@
-//! The window: a row of buttons, the map, and a line about what is under the
-//! pointer.
+//! The window: a row of buttons, the map, a list of the folder on show, and a
+//! line about what is under the pointer.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -9,101 +9,114 @@ use std::time::Duration;
 use eframe::egui::{self, Key, Sense, Ui};
 
 use crate::layout::{self, Block, Rect, Style};
+use crate::list::{List, Pointer};
 use crate::map::{self, Screen};
-use crate::scan::{self, Progress, Scan, ScanError};
+use crate::scan::{self, ScanError};
 use crate::size;
-use crate::tree::NodeId;
+use crate::tree::{NodeId, SharedTree, Tree};
 use crate::view::View;
 
+/// Seconds between redrawings of the map and list during a scan. Things move as sizes
+/// change, so more often is harder to follow.
+pub(crate) const REDRAW_EVERY: f64 = 1.0;
+
+/// A running scan, which ends with what it could not read.
+pub type Worker = JoinHandle<Result<Vec<PathBuf>, ScanError>>;
+
 pub struct App {
-    state: State,
+    tree: Arc<SharedTree>,
+    worker: Option<Worker>,
+    failure: Option<String>,
+    window: Window,
 }
 
-enum State {
-    Scanning(Scanning),
-    Ready(Box<Ready>),
-    Failed(String),
-}
-
-struct Scanning {
-    root: PathBuf,
-    progress: Arc<Progress>,
-    worker: JoinHandle<Result<Scan, ScanError>>,
-}
-
-struct Ready {
+struct Window {
     view: View,
-    files: u64,
+    is_scanning: bool,
     unreadable: usize,
     laid_out: Option<LaidOut>,
+    list: List,
+    shows_list: bool,
     hovered: Option<NodeId>,
 }
 
-/// The blocks for one folder at one window size, kept until either changes.
+/// The blocks for one folder at one window size, kept until either changes or,
+/// during a scan, for [`REDRAW_EVERY`].
 struct LaidOut {
     folder: NodeId,
     area: Rect,
     style: Style,
     blocks: Vec<Block>,
+    time: f64,
 }
 
 impl App {
     /// Starts scanning `root` in the background.
     #[must_use]
     pub fn new(root: PathBuf) -> Self {
-        let progress = Arc::new(Progress::default());
+        let tree = Arc::new(SharedTree::new(Tree::new(&root)));
         let worker = thread::spawn({
-            let (root, progress) = (root.clone(), Arc::clone(&progress));
-            move || scan::scan(&root, &progress)
+            let tree = Arc::clone(&tree);
+            move || scan::scan(&root, &tree)
         });
+        Self::watching(tree, worker)
+    }
+
+    /// Shows a tree while `worker` adds to it.
+    #[must_use]
+    pub fn watching(tree: Arc<SharedTree>, worker: Worker) -> Self {
+        let window = Window::new(&tree.lock(), true);
         Self {
-            state: State::Scanning(Scanning {
-                root,
-                progress,
-                worker,
-            }),
+            tree,
+            worker: Some(worker),
+            failure: None,
+            window,
         }
     }
 
-    /// Shows a finished scan.
+    /// Shows a finished tree.
     #[must_use]
-    pub fn showing(scan: Scan) -> Self {
+    pub fn showing(tree: Tree) -> Self {
+        let window = Window::new(&tree, false);
         Self {
-            state: State::Ready(Box::new(Ready::new(scan))),
+            tree: Arc::new(SharedTree::new(tree)),
+            worker: None,
+            failure: None,
+            window,
         }
     }
 
-    /// The folder on show, once there is one.
+    /// The folder on show.
     #[must_use]
-    pub fn folder(&self) -> Option<PathBuf> {
-        match &self.state {
-            State::Ready(ready) => Some(ready.view.path(ready.view.folder())),
-            State::Scanning(_) | State::Failed(_) => None,
-        }
+    pub fn folder(&self) -> PathBuf {
+        self.tree.lock().path(self.window.view.folder())
+    }
+
+    #[must_use]
+    pub fn is_scanning(&self) -> bool {
+        self.worker.is_some()
     }
 
     pub fn draw(&mut self, ui: &mut Ui) {
-        self.collect_finished_scan();
-        match &mut self.state {
-            State::Scanning(scanning) => scanning.draw(ui),
-            State::Ready(ready) => ready.draw(ui),
-            State::Failed(message) => {
-                ui.centered_and_justified(|ui| ui.label(message.as_str()));
-            }
+        self.finish_scan();
+        if let Some(failure) = &self.failure {
+            ui.centered_and_justified(|ui| ui.label(failure.as_str()));
+            return;
+        }
+        self.window.draw(ui, &self.tree.lock());
+        if self.is_scanning() {
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
     }
 
-    fn collect_finished_scan(&mut self) {
-        if !matches!(&self.state, State::Scanning(scanning) if scanning.worker.is_finished()) {
+    fn finish_scan(&mut self) {
+        let Some(worker) = self.worker.take_if(|worker| worker.is_finished()) else {
             return;
-        }
-        let placeholder = State::Failed(String::new());
-        if let State::Scanning(scanning) = std::mem::replace(&mut self.state, placeholder) {
-            self.state = match scanning.worker.join() {
-                Ok(Ok(scan)) => State::Ready(Box::new(Ready::new(scan))),
-                Ok(Err(error)) => State::Failed(error.to_string()),
-                Err(_) => State::Failed("The scan stopped unexpectedly".to_owned()),
-            };
+        };
+        match worker.join() {
+            Ok(Ok(unreadable)) => self.window.finish(unreadable.len()),
+            Ok(Err(error)) => self.failure = Some(error.to_string()),
+            Err(_) => self.failure = Some("The scan stopped unexpectedly".to_owned()),
         }
     }
 }
@@ -114,75 +127,96 @@ impl eframe::App for App {
     }
 }
 
-impl Scanning {
-    fn draw(&self, ui: &mut Ui) {
-        ui.centered_and_justified(|ui| {
-            ui.label(format!(
-                "Scanning {}\n{} files, {}",
-                self.root.display(),
-                self.progress.files(),
-                size::format(self.progress.bytes()),
-            ));
-        });
-        ui.ctx().request_repaint_after(Duration::from_millis(100));
-    }
-}
-
-impl Ready {
-    fn new(scan: Scan) -> Self {
+impl Window {
+    fn new(tree: &Tree, is_scanning: bool) -> Self {
         Self {
-            view: View::new(scan.tree),
-            files: scan.files,
-            unreadable: scan.unreadable.len(),
+            view: View::new(tree),
+            is_scanning,
+            unreadable: 0,
             laid_out: None,
+            list: List::default(),
+            shows_list: true,
             hovered: None,
         }
     }
 
-    fn draw(&mut self, ui: &mut Ui) {
-        egui::Panel::top("buttons").show(ui, |ui| self.buttons(ui));
-        egui::Panel::bottom("status").show(ui, |ui| ui.label(self.status()));
+    /// Draws everything once more, now that nothing will change.
+    fn finish(&mut self, unreadable: usize) {
+        self.is_scanning = false;
+        self.unreadable = unreadable;
+        self.laid_out = None;
+        self.list.refresh();
+    }
+
+    fn draw(&mut self, ui: &mut Ui, tree: &Tree) {
+        egui::Panel::top("buttons").show(ui, |ui| self.buttons(ui, tree));
+        egui::Panel::bottom("status").show(ui, |ui| self.status(ui, tree));
+        let in_list = self.list(ui, tree);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
-            .show(ui, |ui| self.map(ui));
+            .show(ui, |ui| self.map(ui, tree, in_list.on));
+        if in_list.clicked {
+            self.view.select(in_list.on);
+        }
+        if in_list.double_clicked {
+            self.view.zoom_in(tree);
+        }
         if ui.input(|input| input.key_pressed(Key::Escape) || input.key_pressed(Key::Backspace)) {
-            self.view.zoom_out();
+            self.view.zoom_out(tree);
         }
     }
 
-    fn buttons(&mut self, ui: &mut Ui) {
+    fn buttons(&mut self, ui: &mut Ui, tree: &Tree) {
         ui.horizontal(|ui| {
             let mut button = |label, enabled| ui.add_enabled(enabled, egui::Button::new(label));
-            if button("Zoom In", self.view.can_zoom_in()).clicked() {
-                self.view.zoom_in();
+            if button("Zoom In", self.view.can_zoom_in(tree)).clicked() {
+                self.view.zoom_in(tree);
             }
-            if button("Zoom Out", self.view.can_zoom_out()).clicked() {
-                self.view.zoom_out();
+            if button("Zoom Out", self.view.can_zoom_out(tree)).clicked() {
+                self.view.zoom_out(tree);
             }
-            if button("Zoom Full", self.view.can_zoom_out()).clicked() {
-                self.view.zoom_full();
+            if button("Zoom Full", self.view.can_zoom_out(tree)).clicked() {
+                self.view.zoom_full(tree);
             }
-            ui.label(self.describe(self.view.folder()));
+            ui.toggle_value(&mut self.shows_list, "List");
+            ui.label(describe(tree, self.view.folder()));
         });
     }
 
-    fn status(&self) -> String {
-        if let Some(node) = self.hovered.or(self.view.selected()) {
-            return self.describe(node);
-        }
-        let files = format!("{} files", self.files);
-        match self.unreadable {
-            0 => files,
-            count => format!("{files}, {count} items could not be read"),
-        }
+    fn status(&self, ui: &mut Ui, tree: &Tree) {
+        let files = format!("{} files", tree.files());
+        ui.horizontal(|ui| {
+            if self.is_scanning {
+                let found = size::format(tree.size(tree.root()));
+                ui.label(format!("Scanning: {files}, {found}"));
+                ui.separator();
+            }
+            if let Some(node) = self.hovered.or(self.view.selected()) {
+                ui.label(describe(tree, node));
+            } else if !self.is_scanning {
+                ui.label(match self.unreadable {
+                    0 => files,
+                    count => format!("{files}, {count} items could not be read"),
+                });
+            }
+        });
     }
 
-    fn describe(&self, node: NodeId) -> String {
-        let size = size::format(self.view.tree().size(node));
-        format!("{}  ·  {size}", self.view.path(node).display())
+    fn list(&mut self, ui: &mut Ui, tree: &Tree) -> Pointer {
+        if !self.shows_list {
+            return Pointer::default();
+        }
+        egui::Panel::right("list")
+            .default_size(260.0)
+            .size_range(140.0..=600.0)
+            .show(ui, |ui| {
+                self.list.draw(ui, tree, &self.view, self.is_scanning)
+            })
+            .inner
     }
 
-    fn map(&mut self, ui: &mut Ui) {
+    /// `pointed` is the item under the pointer in the list.
+    fn map(&mut self, ui: &mut Ui, tree: &Tree, pointed: Option<NodeId>) {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
         let screen = Screen {
             origin: rect.min,
@@ -196,43 +230,54 @@ impl Ready {
             w: (rect.width() * screen.pixels_per_point - line) as i32,
             h: (rect.height() * screen.pixels_per_point - line) as i32,
         };
-        self.lay_out(area, Style::CLASSIC.scaled(screen.pixels_per_point));
+        let style = Style::CLASSIC.scaled(screen.pixels_per_point);
+        self.lay_out(tree, area, style, ui.input(|input| input.time));
         let blocks = self
             .laid_out
             .as_ref()
             .map_or(&[][..], |laid_out| &laid_out.blocks);
-        map::paint(
-            &ui.painter_at(rect),
-            &screen,
-            self.view.tree(),
-            blocks,
-            self.view.selected(),
-        );
+        let painter = ui.painter_at(rect);
+        map::paint(&painter, &screen, tree, blocks, self.view.selected());
+        if let Some(node) = pointed {
+            map::paint_outline(&painter, &screen, blocks, node);
+        }
 
-        self.hovered = response.hover_pos().and_then(|point| {
+        let under_pointer = response.hover_pos().and_then(|point| {
             let (x, y) = screen.pixel_at(point);
             layout::block_at(blocks, x, y)?.content.node()
         });
+        self.hovered = under_pointer.or(pointed);
         if response.clicked() {
-            self.view.select(self.hovered);
+            self.view.select(under_pointer);
+            self.list.reveal_selected();
         }
         if response.double_clicked() {
-            self.view.zoom_in();
+            self.view.zoom_in(tree);
         }
     }
 
-    fn lay_out(&mut self, area: Rect, style: Style) {
+    fn lay_out(&mut self, tree: &Tree, area: Rect, style: Style, time: f64) {
         let folder = self.view.folder();
         let is_current = self.laid_out.as_ref().is_some_and(|laid_out| {
-            laid_out.folder == folder && laid_out.area == area && laid_out.style == style
+            let is_due = laid_out.blocks.is_empty() || time - laid_out.time >= REDRAW_EVERY;
+            laid_out.folder == folder
+                && laid_out.area == area
+                && laid_out.style == style
+                && !(self.is_scanning && is_due)
         });
         if !is_current {
             self.laid_out = Some(LaidOut {
                 folder,
                 area,
                 style,
-                blocks: layout::classic(self.view.tree(), folder, area, &style),
+                blocks: layout::classic(tree, folder, area, &style),
+                time,
             });
         }
     }
+}
+
+fn describe(tree: &Tree, node: NodeId) -> String {
+    let size = size::format(tree.size(node));
+    format!("{}  ·  {size}", tree.path(node).display())
 }

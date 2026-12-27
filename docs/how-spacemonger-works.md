@@ -8,6 +8,9 @@ and the author's
 
 - One recursive walk, on the same thread as the window. It handles waiting
   window messages about every 200 ms, so Cancel still works.
+- A progress window shows the counts, a bar and an animation. The map appears
+  only at the end. Code to redraw the map every second during the scan is there
+  but switched off, with the comment "Very ugly-looking".
 - It reads sizes and dates from the directory listing itself and doesn't open
   ordinary files.
 - Each folder keeps parallel arrays (names, sizes, dates, children) that double
@@ -35,7 +38,25 @@ more the more items it holds, because they are dealt out again at every cut.
   With 4K clusters, files under 4K count as nothing.
 - Hard links are counted once for every name.
 
+## After 1.4
+
+- **2.x:** the post-mortem says Werkema started on 2.0, which became 2.1, and
+  that 2.x came out in 2006. It adds an "animated zooming thing" and leaves the
+  rest of the story for another time.
+- **Stardock:** now sells
+  [a SpaceMonger](https://www.stardock.com/products/spacemonger/) for Windows.
+  How it got there isn't confirmed: a sale by Werkema to EdgeRunner, a company
+  linked to Stardock, is remembered but no source for it has been found.
+- **1.4 source:** published by Werkema in June 2020 under the MIT licence.
+- **Fork:** [Daduck/spacemonger](https://github.com/Daduck/spacemonger)
+  modernises 1.4, still for Windows. It scans on 2 to 16 threads and draws the
+  map during the scan.
+
+Whether 2.x or Stardock's version drew the map during a scan isn't known.
+
 ## What midden does differently
+
+- The map is drawn during the scan, once a second.
 
 - Sizes are added up with exact integers, with no limit on disk size in
   practice.
