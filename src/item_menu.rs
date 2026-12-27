@@ -17,6 +17,11 @@ pub fn show(response: &Response, path: impl Fn() -> PathBuf) -> Option<Wish> {
             ui.ctx().copy_text(path().display().to_string());
             ui.close();
         }
+        ui.separator();
+        if ui.button("Move to Trash…").clicked() {
+            wish = Some(Wish::AskToTrash(path()));
+            ui.close();
+        }
     });
     wish
 }

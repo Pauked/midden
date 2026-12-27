@@ -71,6 +71,8 @@ pub enum RestKind {
     ToScan,
     /// In use, but not found by a finished scan.
     NotInScan,
+    /// Moved to the Trash since the scan, so still in use.
+    Trashed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,8 +81,8 @@ pub enum Content {
     Folder(NodeId),
     /// Part of the disk that is not a file or folder.
     Rest(Rest),
-    /// One or more items with no room to show them separately.
-    TooSmall,
+    /// One or more items with no room to show them separately, and the largest.
+    TooSmall(NodeId),
 }
 
 impl Content {
@@ -88,7 +90,7 @@ impl Content {
     pub fn node(self) -> Option<NodeId> {
         match self {
             Self::File(node) | Self::Folder(node) => Some(node),
-            Self::Rest(_) | Self::TooSmall => None,
+            Self::Rest(_) | Self::TooSmall(_) => None,
         }
     }
 }
@@ -169,14 +171,14 @@ impl Classic<'_> {
     }
 
     fn fill(&mut self, items: &[NodeId], area: Rect, depth: usize) {
-        if items.is_empty() || area.is_empty() {
+        let Some(&largest) = items.first().filter(|_| !area.is_empty()) else {
             return;
-        }
+        };
         if area.w <= self.style.min_width || area.h <= self.style.min_height {
             self.blocks.push(Block {
                 rect: area,
                 depth,
-                content: Content::TooSmall,
+                content: Content::TooSmall(largest),
             });
             return;
         }

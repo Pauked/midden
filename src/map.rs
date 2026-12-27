@@ -3,22 +3,12 @@
 
 use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, StrokeKind, pos2, vec2};
 
+use crate::colour::{self, ColourBy};
 use crate::layout::{self, Block, Content, RestKind};
 use crate::rest;
 use crate::size;
 use crate::tree::{NodeId, Tree};
 
-/// One colour for each level, then round again.
-const LEVELS: [Color32; 8] = [
-    Color32::from_rgb(255, 127, 127),
-    Color32::from_rgb(255, 191, 127),
-    Color32::from_rgb(255, 255, 0),
-    Color32::from_rgb(127, 255, 127),
-    Color32::from_rgb(127, 255, 255),
-    Color32::from_rgb(191, 191, 255),
-    Color32::from_rgb(191, 191, 191),
-    Color32::from_rgb(255, 127, 255),
-];
 const FREE: Color32 = Color32::from_rgb(58, 62, 68);
 const NOT_FOUND: Color32 = Color32::from_rgb(112, 100, 92);
 const FONT: FontId = FontId::proportional(10.0);
@@ -45,12 +35,6 @@ impl Screen {
     }
 }
 
-/// The colour of blocks this many folders deep.
-#[must_use]
-pub fn level_colour(depth: usize) -> Color32 {
-    LEVELS[depth % LEVELS.len()]
-}
-
 /// Outlines one item's block, if it has one, to find it from the list.
 pub fn paint_outline(painter: &Painter, screen: &Screen, blocks: &[Block], node: NodeId) {
     let mut blocks = blocks.iter();
@@ -72,6 +56,7 @@ pub fn paint(
     tree: &Tree,
     blocks: &[Block],
     selected: Option<NodeId>,
+    by: ColourBy,
 ) {
     let line = screen.pixels_per_point.round().max(1.0) / screen.pixels_per_point;
     for block in blocks {
@@ -79,7 +64,13 @@ pub fn paint(
         let (colour, text) = match block.content {
             Content::Rest(rest) if rest.kind == RestKind::Free => (FREE, Color32::WHITE),
             Content::Rest(_) => (NOT_FOUND, Color32::WHITE),
-            _ => (level_colour(block.depth), Color32::BLACK),
+            Content::TooSmall(largest) => (
+                colour::of_several(tree, largest, block.depth, by),
+                Color32::BLACK,
+            ),
+            Content::File(node) | Content::Folder(node) => {
+                (colour::of(tree, node, block.depth, by), Color32::BLACK)
+            }
         };
         let is_selected = node.is_some() && node == selected;
         let rect = screen.rect(block.rect);
@@ -114,7 +105,7 @@ fn paint_label(painter: &Painter, rect: Rect, tree: &Tree, block: &Block, colour
             (tree.name(node).to_string_lossy(), tree.size(node))
         }
         Content::Rest(rest) => (rest::name(rest.kind).into(), rest.size),
-        Content::TooSmall => return,
+        Content::TooSmall(_) => return,
     };
     let painter = painter.with_clip_rect(rect.shrink(1.0).intersect(painter.clip_rect()));
     let galley = painter.layout_no_wrap(name.into_owned(), FONT, colour);

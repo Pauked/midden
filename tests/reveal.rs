@@ -10,6 +10,7 @@ use egui_kittest::kittest::Queryable;
 use midden::app::{App, Mac};
 use midden::cache::Cache;
 use midden::disk::MacDisk;
+use midden::keys::Command;
 use midden::session::Session;
 use midden::settings::Store;
 use midden::tree::Tree;
@@ -33,6 +34,7 @@ fn window(root: &Path) -> Harness<'static, App> {
         drives: Vec::new,
         choose_folder: || None,
         reveal: |path| fs::write(mark(path), ""),
+        trash: |_| Ok(()),
     });
     app.show(Session::showing(tree));
     let mut harness = Harness::builder()
@@ -115,16 +117,47 @@ fn the_menu_on_a_row_reveals_it_or_copies_its_path() -> TestResult {
     harness.get_by_label("films, 3.0 MB").click_secondary();
     harness.run_steps(3);
     harness.get_by_label("Copy Path").click();
-    let mut copied = Vec::new();
+    let path = root.join("films").display().to_string();
+    assert_eq!(copied(&mut harness), Some(path));
+    Ok(())
+}
+
+#[test]
+fn each_part_of_the_path_has_the_menu_too() {
+    let root = Path::new("/disk");
+    let mut harness = window(root);
+    for _ in 0..2 {
+        press(&mut harness, Modifiers::NONE, Key::ArrowDown);
+        press(&mut harness, Modifiers::NONE, Key::Enter);
+    }
+    for (part, path) in [
+        ("disk", "/disk"),
+        ("films", "/disk/films"),
+        ("old", "/disk/films/old"),
+    ] {
+        harness.get_by_label(part).click_secondary();
+        harness.run_steps(3);
+        harness.get_by_label("Copy Path").click();
+        assert_eq!(copied(&mut harness).as_deref(), Some(path));
+    }
+    // It only copies: the same folder is on show.
+    assert_eq!(harness.state().folder(), Some(root.join("films/old")));
+
+    harness.state_mut().ask(Command::CopyPath);
+    assert_eq!(copied(&mut harness).as_deref(), Some("/disk/films/old"));
+}
+
+fn copied(harness: &mut Harness<'_, App>) -> Option<String> {
+    let mut found = None;
     for _ in 0..4 {
         harness.step();
-        copied.extend(harness.output().platform_output.commands.clone());
+        let commands = &harness.output().platform_output.commands;
+        found = found.or(commands.iter().find_map(|command| match command {
+            OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        }));
     }
-    let path = root.join("films").display().to_string();
-    let is_path =
-        |command: &OutputCommand| matches!(command, OutputCommand::CopyText(text) if *text == path);
-    assert!(copied.iter().any(is_path));
-    Ok(())
+    found
 }
 
 #[test]

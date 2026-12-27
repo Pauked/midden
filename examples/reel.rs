@@ -56,8 +56,8 @@ impl Disk for FilmDisk {
         DemoDisk.find(path)
     }
 
-    fn holds(&self, path: &Path) -> bool {
-        DemoDisk.holds(path)
+    fn is_folder(&self, path: &Path) -> Option<bool> {
+        DemoDisk.is_folder(path)
     }
 
     fn folders_in(&self, folder: &Path) -> Vec<String> {
@@ -82,7 +82,7 @@ impl Disk for FilmDisk {
                 if whole.is_folder(node) {
                     waiting.push_back((node, tree.add_folder(to, whole.name(node))));
                 } else {
-                    tree.add_file(to, whole.name(node), whole.size(node));
+                    tree.copy_file(to, &whole, node);
                 }
             }
             drop(tree);

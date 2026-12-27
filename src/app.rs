@@ -9,10 +9,12 @@ use eframe::egui::{Id, Modal, Popup, Ui, ViewportCommand};
 
 use crate::about;
 use crate::cache::Cache;
+use crate::date;
 use crate::disk::Disk;
 use crate::goto::{GoTo, Known};
 use crate::keys::{self, Command, Listen};
-use crate::session::{self, Session};
+use crate::options::{self, Picked};
+use crate::session::Session;
 use crate::settings::{Settings, Store};
 use crate::start::{self, Choice, Start};
 use crate::swipe::Swipe;
@@ -34,6 +36,8 @@ pub struct Mac {
     pub choose_folder: fn() -> Option<PathBuf>,
     /// Shows a file or folder in the Finder.
     pub reveal: fn(&Path) -> io::Result<()>,
+    /// Moves a file or folder to the Trash.
+    pub trash: fn(&Path) -> io::Result<()>,
 }
 
 pub struct App {
@@ -43,6 +47,8 @@ pub struct App {
     session: Option<Session>,
     screen: Screen,
     shows_about: bool,
+    /// How many scans are saved, and their size, while the settings are shown.
+    shows_settings: Option<(usize, u64)>,
     swipe: Swipe,
     go_to: GoTo,
     drives: Vec<Drive>,
@@ -67,8 +73,11 @@ enum Action {
     Open(PathBuf),
     ChooseFolder,
     Reveal(PathBuf),
+    AskToTrash(PathBuf),
+    Trash(PathBuf),
     Show(Screen),
     About,
+    Settings,
 }
 
 impl App {
@@ -88,6 +97,7 @@ impl App {
             session: None,
             screen: Screen::Start,
             shows_about: false,
+            shows_settings: None,
             swipe: Swipe::default(),
             go_to,
             drives: Vec::new(),
@@ -133,7 +143,7 @@ impl App {
 
     fn reveal(&mut self, path: &Path) {
         // A saved scan can be out of date.
-        let shown = if self.mac.disk.holds(path) {
+        let shown = if self.mac.disk.is_folder(path).is_some() {
             (self.mac.reveal)(path)
                 .map_err(|error| format!("can't show {}: {error}", path.display()))
         } else {
@@ -144,6 +154,32 @@ impl App {
         }
     }
 
+    /// Moves something to the Trash, now that it has been agreed to.
+    fn trash(&mut self, path: &Path) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        // Checked again, as the question may have been there for hours.
+        if let Some(problem) = session.trash_problem(path, &self.mac.home) {
+            return session.show_problem(problem);
+        }
+        match (self.mac.trash)(path) {
+            Ok(()) => session.trashed(path),
+            Err(error) => session.show_problem(format!(
+                "can't move {} to the Trash: {error}",
+                path.display()
+            )),
+        }
+    }
+
+    /// Whether something in front of everything else wants an answer.
+    fn is_covered(&self) -> bool {
+        let is_asking = self.session.as_ref().is_some_and(Session::is_asking);
+        self.shows_about
+            || self.shows_settings.is_some()
+            || (is_asking && self.screen == Screen::Map)
+    }
+
     /// Does what a menu asks for, when next drawn.
     pub fn ask(&mut self, command: Command) {
         self.asked = Some(command);
@@ -152,15 +188,17 @@ impl App {
     /// Whether a command would do anything just now.
     #[must_use]
     pub fn offers(&self, command: Command) -> bool {
-        let is_covered = self.shows_about || self.screen == Screen::GoToFolder;
+        let is_covered = self.is_covered() || self.screen == Screen::GoToFolder;
         match command {
             Command::FullScreen | Command::Minimise | Command::CloseWindow => true,
             _ if is_covered => false,
             Command::ChooseFolder
             | Command::GoToFolder
             | Command::OpenFavourite(_)
+            | Command::Settings
             | Command::About => true,
             Command::Forward => self.session.is_some(),
+            Command::Trash => self.screen == Screen::Map && !self.is_scanning(),
             Command::ToggleWholeDisk => {
                 let session = self.session.as_ref();
                 self.screen == Screen::Map && session.is_some_and(Session::shows_a_drive)
@@ -238,13 +276,21 @@ impl App {
                 self.screen = screen;
             }
             Some(Action::Reveal(path)) => self.reveal(&path),
+            Some(Action::AskToTrash(path)) => {
+                if let Some(session) = &mut self.session {
+                    session.ask_to_trash(&path, &self.mac.home);
+                }
+            }
+            Some(Action::Trash(path)) => self.trash(&path),
             Some(Action::About) => self.shows_about = true,
+            Some(Action::Settings) => self.shows_settings = Some(self.mac.scans.usage()),
             None => {}
         }
         if self.shows_about && about::draw(ui) {
             self.shows_about = false;
             self.go_to.take_focus();
         }
+        self.draw_settings(ui);
         self.update_title(ui);
         self.save_settings(ui);
     }
@@ -254,7 +300,7 @@ impl App {
         if let Some(asked) = self.asked.take() {
             return self.offers(asked).then(|| self.obey(ui, asked)).flatten();
         }
-        let is_covered = self.shows_about || Popup::is_any_open(ui.ctx());
+        let is_covered = self.is_covered() || Popup::is_any_open(ui.ctx());
         if is_covered || self.screen == Screen::GoToFolder {
             change_window(ui, keys::pressed(ui, Listen::ForWindow)?);
             return None;
@@ -283,6 +329,7 @@ impl App {
             Command::ChooseFolder => Some(Action::ChooseFolder),
             Command::ShowDrives => Some(Action::Show(Screen::Start)),
             Command::About => Some(Action::About),
+            Command::Settings => Some(Action::Settings),
             Command::OpenFavourite(index) => {
                 let favourite = self.settings.favourites.get(index);
                 favourite.cloned().map(Action::Open)
@@ -292,12 +339,37 @@ impl App {
                 let session = self.session.as_ref()?;
                 Some(Action::Reveal(session.target()))
             }
+            Command::Trash if is_map => {
+                let session = self.session.as_ref()?;
+                Some(Action::AskToTrash(session.target()))
+            }
             _ if is_map => {
                 let session = self.session.as_mut()?;
                 let has_moved = session.obey(ui, command, &mut self.settings);
                 (!has_moved).then_some(Action::Show(Screen::Start))
             }
             _ => None,
+        }
+    }
+
+    fn draw_settings(&mut self, ui: &Ui) {
+        let Some(scans) = self.shows_settings else {
+            return;
+        };
+        match options::draw(ui, &mut self.settings, scans) {
+            Some(Picked::ClearScans) => {
+                if let Err(error) = self.mac.scans.clear() {
+                    self.problem = Some(format!("can't clear the saved scans: {error}"));
+                }
+                self.shows_settings = Some(self.mac.scans.usage());
+                // So that the start screen stops giving their dates.
+                self.drives_time = None;
+            }
+            Some(Picked::Close) => {
+                self.shows_settings = None;
+                self.go_to.take_focus();
+            }
+            None => {}
         }
     }
 
@@ -336,6 +408,9 @@ impl App {
             Wish::OpenAnother => Some(Action::Show(Screen::Start)),
             Wish::GoToFolder => Some(Action::Show(Screen::GoToFolder)),
             Wish::About => Some(Action::About),
+            Wish::Settings => Some(Action::Settings),
+            Wish::AskToTrash(path) => Some(Action::AskToTrash(path)),
+            Wish::Trash(path) => Some(Action::Trash(path)),
             Wish::Reveal(path) => Some(Action::Reveal(path)),
             Wish::Refresh => None,
         }
@@ -372,7 +447,7 @@ impl App {
                 .into_iter()
                 .filter_map(|place| {
                     let time = self.mac.scans.saved_at(&place)?;
-                    Some((place, format!("scanned {}", session::date(time, now))))
+                    Some((place, format!("scanned {}", date::format(time, now))))
                 })
                 .collect();
         }

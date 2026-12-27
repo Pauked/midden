@@ -11,8 +11,8 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use midden::app::{App, Mac};
 use midden::cache::Cache;
+use midden::date::format as date;
 use midden::disk::MacDisk;
-use midden::session::date;
 use midden::settings::Store;
 use tempfile::{TempDir, tempdir};
 
@@ -47,6 +47,7 @@ fn open(disk: &Disk) -> Harness<'static, App> {
         drives: Vec::new,
         choose_folder: || None,
         reveal: |_| Ok(()),
+        trash: |_| Ok(()),
     });
     app.open(&disk.root);
     let mut harness = Harness::builder()

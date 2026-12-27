@@ -60,3 +60,37 @@ fn finds_a_folder_by_its_path() {
     assert_eq!(at("/disk/missing"), None);
     assert_eq!(at("/diskette"), None);
 }
+
+#[test]
+fn removing_a_folder_takes_its_size_files_and_date_from_those_above() {
+    let mut tree = Tree::new("/disk");
+    let films = tree.add_folder(tree.top(), "films");
+    let old = tree.add_folder(films, "old");
+    let reel = tree.add_file(old, "reel", 500);
+    let still = tree.add_file(films, "still", 100);
+    let note = tree.add_file(tree.top(), "note", 300);
+    for (file, changed) in [(reel, 90), (still, 20), (note, 50)] {
+        tree.set_modified(file, changed);
+    }
+    tree.sort();
+    assert_eq!(tree.modified(films.node()), Some(90));
+    assert_eq!(tree.children(tree.root()), [films.node(), note]);
+
+    tree.remove(old.node());
+    assert!(tree.is_gone(reel));
+    assert_eq!(
+        (tree.size(films.node()), tree.files_in(films.node())),
+        (100, 1)
+    );
+    assert_eq!((tree.size(tree.root()), tree.files()), (400, 2));
+    assert_eq!(tree.modified(films.node()), Some(20));
+    assert_eq!(tree.modified(tree.root()), Some(50));
+    // Still largest first.
+    assert_eq!(tree.children(tree.root()), [note, films.node()]);
+    assert_eq!(tree.nodes().count(), 4);
+
+    // The whole of what was scanned can't go, nor can anything go twice.
+    tree.remove(old.node());
+    tree.remove(tree.root());
+    assert_eq!(tree.size(tree.root()), 400);
+}

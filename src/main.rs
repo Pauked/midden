@@ -16,6 +16,8 @@ use midden::disk::MacDisk;
 use midden::settings::Store;
 use midden::volumes;
 
+use objc2_foundation::{NSFileManager, NSString, NSURL};
+
 use menu::Menus;
 
 /// See what is filling a disk, as one picture.
@@ -23,7 +25,7 @@ use menu::Menus;
 #[command(version)]
 struct Args {
     /// The folder or disk to look at, instead of picking one in the window. It
-    /// is only read, never changed.
+    /// is only read. Nothing is moved to the Trash without asking.
     folder: Option<PathBuf>,
     /// A settings file, needed only for the demo (see the README).
     #[arg(long)]
@@ -86,6 +88,7 @@ fn this_mac() -> Result<Mac> {
         disk: &MacDisk,
         drives: volumes::drives,
         reveal,
+        trash,
         choose_folder: || rfd::FileDialog::new().pick_folder(),
     })
 }
@@ -94,6 +97,17 @@ fn demo_mac() -> Result<Mac> {
     let folder = env::temp_dir().join("midden-demo");
     demo::empty(&folder).context("can't set up the demo")?;
     Ok(demo::mac(&folder)?)
+}
+
+/// Asks macOS, which knows the right Trash for each drive.
+fn trash(path: &Path) -> io::Result<()> {
+    let path = path
+        .to_str()
+        .ok_or_else(|| io::Error::other("its name can't be read"))?;
+    let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, None)
+        .map_err(|error| io::Error::other(error.localizedDescription().to_string()))
 }
 
 fn reveal(path: &Path) -> io::Result<()> {

@@ -2,9 +2,12 @@
 //! show, and a line about what is under the pointer.
 
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Ui};
 
+use crate::colour::{self, ColourBy};
+use crate::details;
 use crate::disk::Space;
 use crate::item_menu;
 use crate::keys::Command;
@@ -30,14 +33,20 @@ pub enum Wish {
     GoToFolder,
     About,
     Refresh,
+    Settings,
     Reveal(PathBuf),
+    AskToTrash(PathBuf),
+    /// It has been agreed to.
+    Trash(PathBuf),
 }
 
 /// What to say besides what is on the map.
-#[derive(Default)]
 pub struct News {
     /// How full the drive is, if a whole one was scanned.
     pub space: Option<Space>,
+    /// Bytes moved to the Trash since the scan.
+    pub trashed: u64,
+    pub now: SystemTime,
     /// The drive or folder that was scanned, and when.
     pub name: String,
     pub scanned: String,
@@ -100,6 +109,19 @@ impl Window {
         self.list.refresh();
     }
 
+    #[must_use]
+    pub fn unreadable(&self) -> usize {
+        self.unreadable
+    }
+
+    /// Notices that something has been removed from the tree.
+    pub fn leave_out_gone(&mut self, tree: &Tree) {
+        self.view.leave_out_gone(tree);
+        self.laid_out = None;
+        self.list.refresh();
+        self.hovered = None;
+    }
+
     pub fn obey(
         &mut self,
         ui: &Ui,
@@ -121,6 +143,11 @@ impl Window {
             Command::ToggleList => settings.shows_list = !settings.shows_list,
             Command::ToggleWholeDisk => {
                 settings.shows_whole_disk = !settings.shows_whole_disk;
+            }
+            Command::NextColours => settings.colour_by = settings.colour_by.next(),
+            Command::CopyPath => {
+                let path = tree.path(self.target());
+                ui.ctx().copy_text(path.display().to_string());
             }
             Command::ToggleFavourite => {
                 settings.toggle_favourite(&tree.path(self.view.folder()));
@@ -162,25 +189,35 @@ impl Window {
         let path = egui::Panel::top("path").show(ui, |ui| {
             path_bar::draw(ui, tree, folder, &news.name, &news.scanned)
         });
-        if let Some(folder) = path.inner {
+        if let Some(folder) = path.inner.folder {
             self.view.show(tree, folder);
         }
+        wish = wish.or(path.inner.wish);
         if let Some(text) = &news.banner
             && banner(ui, text)
         {
             wish = Some(Wish::Refresh);
         }
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui, tree, news));
-        let in_list = self.list(ui, tree, settings);
+        legend(ui, settings.colour_by);
+        let in_list = self.list(ui, tree, settings, news.now);
         let rests = match news.space {
             Some(space) if settings.shows_whole_disk && self.is_at_top(tree) => {
-                rest::of_drive(tree, space, self.is_scanning)
+                rest::of_drive(tree, space, self.is_scanning, news.trashed)
             }
             _ => Vec::new(),
         };
         let on_map = egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
-            .show(ui, |ui| self.map(ui, tree, in_list.on, &rests));
+            .show(ui, |ui| {
+                let look = Look {
+                    pointed: in_list.on,
+                    rests: &rests,
+                    settings,
+                    now: news.now,
+                };
+                self.map(ui, tree, &look)
+            });
         if in_list.clicked {
             self.view.select(in_list.on);
         }
@@ -226,6 +263,9 @@ impl Window {
             if ui.toggle_value(&mut is_favourite, "Favourite").clicked() {
                 settings.toggle_favourite(&path);
             }
+            if ui.button("Settings").clicked() {
+                wish = Some(Wish::Settings);
+            }
             if ui.button("About").clicked() {
                 wish = Some(Wish::About);
             }
@@ -257,7 +297,7 @@ impl Window {
                     ));
                 }
                 if let Some(space) = news.space
-                    && let missed = rest::not_found(tree, space)
+                    && let missed = rest::not_found(tree, space, news.trashed)
                     && missed > 0
                 {
                     parts.push(format!("{} not in this scan", size::format(missed)));
@@ -267,7 +307,13 @@ impl Window {
         });
     }
 
-    fn list(&mut self, ui: &mut Ui, tree: &Tree, settings: &mut Settings) -> Pointer {
+    fn list(
+        &mut self,
+        ui: &mut Ui,
+        tree: &Tree,
+        settings: &mut Settings,
+        now: SystemTime,
+    ) -> Pointer {
         if !settings.shows_list {
             return Pointer::default();
         }
@@ -275,20 +321,14 @@ impl Window {
             .default_size(f32::from(settings.list_width))
             .size_range(140.0..=600.0)
             .show(ui, |ui| {
-                self.list.draw(ui, tree, &self.view, self.is_scanning)
+                self.list
+                    .draw(ui, tree, &self.view, self.is_scanning, settings, now)
             });
         settings.list_width = panel.response.rect.width().round() as u16;
         panel.inner
     }
 
-    /// `pointed` is the item under the pointer in the list.
-    fn map(
-        &mut self,
-        ui: &mut Ui,
-        tree: &Tree,
-        pointed: Option<NodeId>,
-        rests: &[Rest],
-    ) -> Option<Wish> {
+    fn map(&mut self, ui: &mut Ui, tree: &Tree, look: &Look<'_>) -> Option<Wish> {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
         let screen = Screen {
             origin: rect.min,
@@ -303,14 +343,15 @@ impl Window {
             h: (rect.height() * screen.pixels_per_point - line) as i32,
         };
         let style = Style::CLASSIC.scaled(screen.pixels_per_point);
-        self.lay_out(tree, area, style, rests, ui.input(|input| input.time));
+        self.lay_out(tree, area, style, look.rests, ui.input(|input| input.time));
         let blocks = self
             .laid_out
             .as_ref()
             .map_or(&[][..], |laid_out| &laid_out.blocks);
         let painter = ui.painter_at(rect);
-        map::paint(&painter, &screen, tree, blocks, self.view.selected());
-        if let Some(node) = pointed {
+        let (selected, by) = (self.view.selected(), look.settings.colour_by);
+        map::paint(&painter, &screen, tree, blocks, selected, by);
+        if let Some(node) = look.pointed {
             map::paint_outline(&painter, &screen, blocks, node);
         }
 
@@ -323,7 +364,12 @@ impl Window {
             _ => None,
         };
         let under_pointer = under_pointer.and_then(Content::node);
-        self.hovered = under_pointer.or(pointed);
+        self.hovered = under_pointer.or(look.pointed);
+        if let Some(node) = under_pointer
+            && look.settings.shows_details
+        {
+            details::show(&response, tree, node, look.now);
+        }
         if response.clicked() || response.secondary_clicked() {
             self.view.select(under_pointer);
             self.list.reveal_selected();
@@ -355,6 +401,34 @@ impl Window {
             });
         }
     }
+}
+
+/// What the map is drawn from, besides the tree.
+struct Look<'a> {
+    /// The item under the pointer in the list.
+    pointed: Option<NodeId>,
+    rests: &'a [Rest],
+    settings: &'a Settings,
+    now: SystemTime,
+}
+
+/// What the colours mean, if they need explaining.
+fn legend(ui: &mut Ui, by: ColourBy) {
+    let legend = colour::legend(by);
+    if legend.is_empty() {
+        return;
+    }
+    egui::Panel::bottom("legend").show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for (name, colour) in legend {
+                let size = egui::vec2(12.0, 12.0);
+                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                ui.painter().rect_filled(rect, 0.0, colour);
+                ui.label(name);
+                ui.add_space(8.0);
+            }
+        });
+    });
 }
 
 /// A strip across the window, all of it a button.

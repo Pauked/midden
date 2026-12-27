@@ -15,7 +15,7 @@ use crate::disk::Space;
 use crate::tree::{FolderId, SharedTree, Tree};
 
 /// Change the number when the layout of the file changes.
-const MAGIC: &[u8] = b"midden scan 2\n";
+const MAGIC: &[u8] = b"midden scan 3\n";
 const EXTENSION: &str = "scan";
 /// How many folders to remember. A drive with millions of files takes hundreds
 /// of megabytes.
@@ -97,17 +97,39 @@ impl Cache {
         forget_oldest(folder)
     }
 
+    /// How many scans are kept, and how many bytes they take up.
+    #[must_use]
+    pub fn usage(&self) -> (usize, u64) {
+        let scans = self.0.as_deref().and_then(|folder| scans(folder).ok());
+        let scans = scans.unwrap_or_default();
+        let sizes = scans.iter().filter_map(|path| fs::metadata(path).ok());
+        (scans.len(), sizes.map(|file| file.len()).sum())
+    }
+
+    /// Forgets every scan.
+    pub fn clear(&self) -> io::Result<()> {
+        match &self.0 {
+            Some(folder) => scans(folder)?.iter().try_for_each(fs::remove_file),
+            None => Ok(()),
+        }
+    }
+
     fn file(&self, root: &Path) -> Option<PathBuf> {
         let name = format!("{:016x}", checksum(root.as_os_str().as_bytes()));
         Some(self.0.as_ref()?.join(name).with_extension(EXTENSION))
     }
 }
 
-fn forget_oldest(folder: &Path) -> io::Result<()> {
-    let mut scans: Vec<(SystemTime, PathBuf)> = fs::read_dir(folder)?
-        .flatten()
-        .map(|entry| entry.path())
+fn scans(folder: &Path) -> io::Result<Vec<PathBuf>> {
+    let files = fs::read_dir(folder)?.flatten().map(|entry| entry.path());
+    Ok(files
         .filter(|path| path.extension() == Some(OsStr::new(EXTENSION)))
+        .collect())
+}
+
+fn forget_oldest(folder: &Path) -> io::Result<()> {
+    let mut scans: Vec<(SystemTime, PathBuf)> = scans(folder)?
+        .into_iter()
         .filter_map(|path| Some((fs::metadata(&path).ok()?.modified().ok()?, path)))
         .collect();
     scans.sort();
@@ -126,10 +148,13 @@ fn encode(tree: &Tree, unreadable: usize, space: Option<Space>) -> io::Result<Ve
     let Space { total, free } = space.unwrap_or(Space { total: 0, free: 0 });
     bytes.extend(total.to_le_bytes());
     bytes.extend(free.to_le_bytes());
-    for id in tree.nodes() {
+    // Where each one goes in the file, as anything removed is left out.
+    let mut places: Vec<u32> = Vec::new();
+    for (place, id) in tree.nodes().enumerate() {
+        places.resize(id.index() + 1, 0);
+        places[id.index()] = u32::try_from(place).map_err(io::Error::other)?;
         let name = tree.name(id).as_bytes();
-        let parent = tree.parent(id).unwrap_or(id).index();
-        let parent = u32::try_from(parent).map_err(io::Error::other)?;
+        let parent = places[tree.parent(id).unwrap_or(id).index()];
         let length = u16::try_from(name.len()).map_err(io::Error::other)?;
         let is_folder = tree.is_folder(id);
         // A folder's size is added up again from what is in it.
@@ -137,6 +162,7 @@ fn encode(tree: &Tree, unreadable: usize, space: Option<Space>) -> io::Result<Ve
         bytes.push(if is_folder { FOLDER } else { FILE });
         bytes.extend(parent.to_le_bytes());
         bytes.extend(size.to_le_bytes());
+        bytes.extend(tree.modified(id).unwrap_or(0).to_le_bytes());
         bytes.extend(length.to_le_bytes());
         bytes.extend(name);
     }
@@ -163,6 +189,7 @@ fn decode(bytes: &[u8]) -> Option<(Tree, usize, Option<Space>)> {
         let [kind] = take(&mut rest)?;
         let parent = u32::from_le_bytes(take(&mut rest)?);
         let size = u64::from_le_bytes(take(&mut rest)?);
+        let modified = u64::from_le_bytes(take(&mut rest)?);
         let length = u16::from_le_bytes(take(&mut rest)?);
         let (name, after) = rest.split_at_checked(length.into())?;
         rest = after;
@@ -176,7 +203,8 @@ fn decode(bytes: &[u8]) -> Option<(Tree, usize, Option<Space>)> {
         folders.push(if kind == FOLDER {
             Some(tree.add_folder(parent, name))
         } else {
-            tree.add_file(parent, name, size);
+            let file = tree.add_file(parent, name, size);
+            tree.set_modified(file, modified);
             None
         });
     }

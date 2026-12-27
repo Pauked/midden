@@ -21,11 +21,11 @@ Nothing is scanned until you pick it, and it is only ever read.
 | Do | To |
 |---|---|
 | Click a drive or favourite, or drop a folder on the window | Scan it |
-| Point at a block or a row in the list | See its path and size at the bottom |
+| Point at a block or a row in the list | See its path and size at the bottom. Rest there for its share, files and date |
 | Click | Select it |
 | Double-click a folder | Show that folder on its own |
 | Click a folder in the path above the map | Go there |
-| Click with two fingers | Reveal it in the Finder, or copy its path |
+| Click with two fingers, on an item or a part of the path across the top | Reveal it in the Finder, copy its path or move it to the Trash |
 | Swipe right or left with two fingers | Go back or forward |
 
 | Press | To |
@@ -37,6 +37,8 @@ Nothing is scanned until you pick it, and it is only ever read.
 | `Command-[`, `Command-]` | Go back or forward |
 | `Command-R` | Scan again |
 | `Shift-Command-R` | Reveal what is selected in the Finder |
+| `Option-Command-C` | Copy the path of what is selected |
+| `Command-Delete` | Move what is selected to the Trash, after asking |
 | `Shift-Command-G` | Go to a folder: type a path or part of a name. `Tab` finishes it, the arrows pick, `Return` goes |
 | `Command-O` | Choose a folder |
 | `Shift-Command-C` | Show the drives and favourites |
@@ -44,11 +46,17 @@ Nothing is scanned until you pick it, and it is only ever read.
 | `Command-D` | Add or remove a favourite |
 | `Command-L` | Show or hide the list |
 | `Command-E` | Show or hide free space, on a whole drive |
+| `Command-J` | Colour the map by level, size or kind |
+| `Command-,` | Show the settings |
 | `Control-Command-F` | Fill the screen, or stop |
 | `Command-M`, `Command-W` | Minimise or close the window |
 | `?` or `Command-/` | Show the version, build date and these shortcuts |
 
 Most of these are in the menus too.
+
+Nothing is ever deleted, only moved to the Trash, and only after asking. midden
+won't move a whole drive, your home folder or the usual folders in it, anything
+that belongs to macOS, or anything that has changed since the scan.
 
 Sizes are the space used on disk. A file with several hard links is counted
 once, links are not followed, and other disks mounted inside the folder are

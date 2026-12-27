@@ -247,7 +247,9 @@ pub fn build(root: &str, contents: &[Files]) -> Tree {
         let sizes = sizes(&format!("{path}/{name}"), *count, megabytes * MB);
         for (number, size) in sizes.into_iter().enumerate() {
             let name = name.replace('#', &format!("{:04}", number + 1));
-            tree.add_file(folder, name, size);
+            let changed = changed(&format!("{path}/{name}"));
+            let file = tree.add_file(folder, name, size);
+            tree.set_modified(file, changed);
         }
     }
     tree.sort();
@@ -266,6 +268,14 @@ fn add_folders(tree: &mut Tree, known: &mut HashMap<String, FolderId>, path: &st
     let folder = tree.add_folder(parent, name);
     known.insert(path.to_owned(), folder);
     folder
+}
+
+/// When a file was last changed: some time in the two years before the demo's
+/// date, but always the same.
+fn changed(name: &str) -> u64 {
+    const TWO_YEARS: u64 = 2 * 365 * 24 * 60 * 60;
+    let sum = checksum(name.as_bytes());
+    super::LAST_SCAN - (sum ^ (sum >> 32)) % TWO_YEARS
 }
 
 /// Splits `total` unevenly between the files: a few large and many small, but

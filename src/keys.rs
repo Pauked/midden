@@ -18,6 +18,10 @@ pub enum Command {
     ShowDrives,
     ToggleList,
     ToggleWholeDisk,
+    NextColours,
+    CopyPath,
+    Trash,
+    Settings,
     ToggleFavourite,
     /// Counting from 0.
     OpenFavourite(usize),
@@ -52,6 +56,7 @@ struct Binding {
 const NONE: Modifiers = Modifiers::NONE;
 const COMMAND: Modifiers = Modifiers::COMMAND;
 const SHIFT_COMMAND: Modifiers = COMMAND.plus(Modifiers::SHIFT);
+const OPTION_COMMAND: Modifiers = COMMAND.plus(Modifiers::ALT);
 const CONTROL_COMMAND: Modifiers = COMMAND.plus(Modifiers::MAC_CMD).plus(Modifiers::CTRL);
 
 const fn key(modifiers: Modifiers, key: Key) -> KeyboardShortcut {
@@ -115,6 +120,16 @@ const BINDINGS: &[Binding] = &[
         does: "Show it in the Finder",
     },
     Binding {
+        command: Command::CopyPath,
+        keys: &[key(OPTION_COMMAND, Key::C)],
+        does: "Copy its path",
+    },
+    Binding {
+        command: Command::Trash,
+        keys: &[key(COMMAND, Key::Backspace)],
+        does: "Move it to the Trash, after asking",
+    },
+    Binding {
         command: Command::GoToFolder,
         keys: &[key(SHIFT_COMMAND, Key::G)],
         does: "Go to a folder by name",
@@ -143,6 +158,16 @@ const BINDINGS: &[Binding] = &[
         command: Command::ToggleWholeDisk,
         keys: &[key(COMMAND, Key::E)],
         does: "Show or hide free space",
+    },
+    Binding {
+        command: Command::NextColours,
+        keys: &[key(COMMAND, Key::J)],
+        does: "Colour by level, size or kind",
+    },
+    Binding {
+        command: Command::Settings,
+        keys: &[key(COMMAND, Key::Comma)],
+        does: "Show the settings",
     },
     Binding {
         command: Command::About,
@@ -194,8 +219,8 @@ pub fn pressed(ui: &Ui, listen: Listen) -> Option<Command> {
             Listen::ForWindow => command.is_for_window(),
         })
         .collect();
-    // Shift first, because the same keys without it would match as well.
-    all.sort_by_key(|(keys, _)| !keys.modifiers.shift);
+    // Shift and Option first, as the same keys without them would match as well.
+    all.sort_by_key(|(keys, _)| !(keys.modifiers.shift || keys.modifiers.alt));
     ui.input_mut(|input| {
         let mut all = all.iter();
         all.find(|(keys, _)| input.consume_shortcut(keys))
@@ -218,18 +243,25 @@ pub fn help() -> impl Iterator<Item = (String, &'static str)> {
 pub fn for_menu(command: Command) -> Option<String> {
     let binding = BINDINGS.iter().find(|binding| binding.command == command)?;
     let keys = binding.keys.iter().find(|keys| keys.modifiers.command)?;
-    Some(name(keys).replace('-', "+"))
+    // To a menu, Delete is the key that deletes forwards.
+    Some(name(keys).replace('-', "+").replace("Delete", "Backspace"))
 }
 
 /// In words, because the font has no symbols for them.
 fn name(keys: &KeyboardShortcut) -> String {
     let Modifiers {
+        alt,
         ctrl,
         shift,
         command,
         ..
     } = keys.modifiers;
-    let held = [(ctrl, "Control-"), (shift, "Shift-"), (command, "Command-")];
+    let held = [
+        (ctrl, "Control-"),
+        (alt, "Option-"),
+        (shift, "Shift-"),
+        (command, "Command-"),
+    ];
     let held: String = held
         .iter()
         .filter_map(|&(is_held, name)| is_held.then_some(name))

@@ -22,6 +22,7 @@ fn window(tree: Option<Tree>) -> Harness<'static, App> {
         drives: Vec::new,
         choose_folder: || None,
         reveal: |_| Ok(()),
+        trash: |_| Ok(()),
     });
     if let Some(tree) = tree {
         app.show(Session::showing(tree));

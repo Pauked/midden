@@ -89,9 +89,11 @@ fn a_folder_keeps_room_for_its_title_and_border() {
 #[test]
 fn items_without_room_share_one_block() {
     // 100 * 1000 / 1020 leaves the three small files a 2 pixel strip.
-    let blocks = lay_out(&files(&[1000, 10, 5, 5]), rect(0, 0, 100, 100));
+    let tree = files(&[1000, 10, 5, 5]);
+    let blocks = lay_out(&tree, rect(0, 0, 100, 100));
     assert_eq!(rects(&blocks), [rect(0, 0, 100, 98), rect(0, 98, 100, 2)]);
-    assert_eq!(blocks[1].content, Content::TooSmall);
+    let largest = tree.children(tree.root())[1];
+    assert_eq!(blocks[1].content, Content::TooSmall(largest));
 }
 
 #[test]

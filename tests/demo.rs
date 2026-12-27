@@ -11,6 +11,7 @@ use eframe::egui::{Event, Key, Modifiers, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use midden::app::App;
+use midden::cache::Cache;
 use midden::config::{Config, Environment};
 use midden::demo::{self, DemoDisk};
 use midden::disk::Disk;
@@ -177,5 +178,83 @@ fn a_whole_disk_shows_its_free_space_and_what_the_scan_missed() -> TestResult {
     wait(&mut harness);
     assert!(!harness.state().offers(Command::ToggleWholeDisk));
     assert!(!can_point_at(&mut harness, "Free space"));
+    Ok(())
+}
+
+#[test]
+fn resting_on_something_says_more_about_it() -> TestResult {
+    let folder = tempdir()?;
+    let mut harness = window(&folder)?;
+    harness.state_mut().open(Path::new("/Users/alex"));
+    wait(&mut harness);
+    let place = harness.get_by_label_contains("Developer, ").rect().center();
+    harness.event(Event::PointerMoved(place));
+    harness.run_steps(60);
+    let share = "63.1 GB, 10% of alex";
+    assert!(harness.query_by_label(share).is_some());
+    assert!(
+        harness
+            .query_by_label_contains("Newest file changed")
+            .is_some()
+    );
+    Ok(())
+}
+
+#[test]
+fn the_colours_can_be_changed_and_are_explained() -> TestResult {
+    let folder = tempdir()?;
+    let mut harness = window(&folder)?;
+    harness.state_mut().open(Path::new("/Users/alex"));
+    wait(&mut harness);
+    assert!(harness.query_by_label("Video").is_none());
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::J);
+    harness.run_steps(3);
+    assert!(harness.query_by_label("10 GB or more").is_some());
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
+    harness.run_steps(3);
+    harness.get_by_label("Kind").click();
+    harness.run_steps(3);
+    harness.get_by_label("Close").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Video").is_some());
+    Ok(())
+}
+
+#[test]
+fn saved_scans_can_be_cleared() -> TestResult {
+    let folder = tempdir()?;
+    let mut harness = window(&folder)?;
+    let scans = Cache::new(folder.path().join("scans"));
+    assert_eq!(scans.usage().0, 1);
+    harness.state_mut().ask(Command::Settings);
+    harness.run_steps(3);
+    harness.get_by_label("Clear Saved Scans").click();
+    harness.run_steps(3);
+    assert_eq!(scans.usage(), (0, 0));
+    assert!(harness.query_by_label("None").is_some());
+    Ok(())
+}
+
+#[test]
+fn what_is_moved_to_the_trash_is_still_in_use() -> TestResult {
+    let folder = tempdir()?;
+    let mut harness = window(&folder)?;
+    harness.state_mut().open(Path::new("/Users/alex/Developer"));
+    wait(&mut harness);
+    harness.state_mut().open(Path::new("/"));
+    wait(&mut harness);
+    harness
+        .state_mut()
+        .open(Path::new("/Users/alex/Developer/lantern"));
+    harness.run_steps(3);
+    harness.state_mut().ask(Command::Trash);
+    harness.run_steps(3);
+    harness.get_by_label("Move to Trash").click();
+    wait(&mut harness);
+    harness.state_mut().ask(Command::Top);
+    harness.run_steps(3);
+    assert!(can_point_at(&mut harness, "Moved to the Trash  ·  31.5 GB"));
+    assert!(can_point_at(&mut harness, "Not in this scan  ·  24.0 GB"));
     Ok(())
 }

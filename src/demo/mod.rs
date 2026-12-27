@@ -59,6 +59,8 @@ pub fn mac(folder: &Path) -> Result<Mac, DemoError> {
         disk: &DemoDisk,
         drives,
         choose_folder: || None,
+        // Gone from the map until the next scan, like the rest of the pretence.
+        trash: |_| Ok(()),
         reveal: |_| Err(io::Error::other("the demo never opens the Finder")),
     })
 }
@@ -115,9 +117,9 @@ impl Disk for DemoDisk {
             .ok_or_else(|| format!("{} isn't on the demo disk", path.display()))
     }
 
-    fn holds(&self, path: &Path) -> bool {
+    fn is_folder(&self, path: &Path) -> Option<bool> {
         let disk = disk_holding(path);
-        disk.nodes().any(|node| disk.path(node) == path)
+        Some(disk.is_folder(disk.node_at(path)?))
     }
 
     fn folders_in(&self, folder: &Path) -> Vec<String> {
@@ -170,7 +172,7 @@ fn copy_slowly(disk: &Tree, root: NodeId, tree: &SharedTree) {
             if disk.is_folder(node) {
                 waiting.push_back((node, tree.add_folder(to, disk.name(node))));
             } else {
-                tree.add_file(to, disk.name(node), disk.size(node));
+                tree.copy_file(to, disk, node);
             }
         }
     }

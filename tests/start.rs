@@ -41,6 +41,7 @@ fn mac(home: &Path, store: Store) -> Mac {
         drives: || vec![photos()],
         choose_folder: || None,
         reveal: |_| Ok(()),
+        trash: |_| Ok(()),
     }
 }
 

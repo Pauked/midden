@@ -6,13 +6,15 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
 use eframe::egui::Ui;
-use jiff::ZonedDateTime;
 
 use crate::cache::{Cache, Saved};
+use crate::date;
 use crate::disk::{Disk, MacDisk, Space};
 use crate::keys::Command;
 use crate::scan::ScanError;
 use crate::settings::Settings;
+use crate::size;
+use crate::trash::{self, Question};
 use crate::tree::{SharedTree, Tree};
 use crate::window::{self, News, Window, Wish};
 
@@ -34,6 +36,12 @@ pub struct Session {
     scanned_at: Option<SystemTime>,
     is_saved_one: bool,
     problem: Option<String>,
+    /// What was last done, until something else is.
+    notice: Option<String>,
+    /// Whether something should go to the Trash.
+    question: Option<Question>,
+    /// Bytes moved to the Trash since the scan on show.
+    trashed: u64,
 }
 
 /// What is going on in the background.
@@ -122,16 +130,19 @@ impl Session {
             scanned_at: None,
             is_saved_one: false,
             problem: None,
+            notice: None,
+            question: None,
+            trashed: 0,
         }
     }
 
-    /// The drive or folder that was scanned.
     /// Whether the map shows a whole drive, and not a folder.
     #[must_use]
     pub fn shows_a_drive(&self) -> bool {
         self.space.is_some() && self.window.is_at_top(&self.tree.lock())
     }
 
+    /// The drive or folder that was scanned.
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
@@ -172,6 +183,7 @@ impl Session {
     /// Does what a shortcut asks. `false` if there is nowhere to go back to.
     pub fn obey(&mut self, ui: &Ui, command: Command, settings: &mut Settings) -> bool {
         self.problem = None;
+        self.notice = None;
         if command == Command::Refresh {
             self.refresh();
             return true;
@@ -190,6 +202,65 @@ impl Session {
         self.problem = Some(problem);
     }
 
+    /// Whether it is waiting for an answer.
+    #[must_use]
+    pub fn is_asking(&self) -> bool {
+        self.question.is_some()
+    }
+
+    /// Asks before moving something to the Trash, or says why it can't be.
+    pub fn ask_to_trash(&mut self, path: &Path, home: &Path) {
+        self.notice = None;
+        self.problem = self.trash_problem(path, home);
+        if self.problem.is_none() {
+            let tree = self.tree.lock();
+            let scanned = self
+                .scanned_at
+                .map(|time| date::format(time, self.disk.now()));
+            self.question = tree
+                .node_at(path)
+                .map(|node| Question::new(&tree, node, scanned.as_deref()));
+        }
+    }
+
+    /// Why something on the map can't be moved to the Trash.
+    #[must_use]
+    pub fn trash_problem(&self, path: &Path, home: &Path) -> Option<String> {
+        if self.is_scanning() {
+            return Some("nothing can be moved to the Trash during a scan".to_owned());
+        }
+        let shown = path.display();
+        if let Some(reason) = trash::refusal(path, &self.root, home) {
+            return Some(format!("can't move {shown} to the Trash: {reason}"));
+        }
+        let tree = self.tree.lock();
+        let on_map = tree.node_at(path).map(|node| tree.is_folder(node));
+        let on_disk = self.disk.is_folder(path);
+        (on_map.is_none() || on_map != on_disk)
+            .then(|| format!("{shown} has gone or changed since the scan, so was left alone"))
+    }
+
+    /// Takes something that is now in the Trash off the map.
+    pub fn trashed(&mut self, path: &Path) {
+        let mut tree = self.tree.lock();
+        let Some(node) = tree.node_at(path) else {
+            return;
+        };
+        let bytes = tree.size(node);
+        let name = tree.name(node).to_string_lossy().into_owned();
+        tree.remove(node);
+        self.window.leave_out_gone(&tree);
+        drop(tree);
+        self.trashed += bytes;
+        self.notice = Some(format!(
+            "Moved {name} to the Trash. Empty the Trash to get {} back",
+            size::format(bytes)
+        ));
+        if let Some(time) = self.scanned_at {
+            self.keep(time);
+        }
+    }
+
     /// Scans again, leaving the map as it is until that is done.
     pub fn refresh(&mut self) {
         if self.work.is_none() {
@@ -202,6 +273,15 @@ impl Session {
     pub fn draw(&mut self, ui: &mut Ui, settings: &mut Settings) -> Option<Wish> {
         let news = self.news();
         let wish = self.window.draw(ui, &self.tree.lock(), settings, &news);
+        let answer = self
+            .question
+            .as_ref()
+            .and_then(|question| question.draw(ui));
+        if let Some(answer) = answer {
+            let question = self.question.take();
+            let path = question.map(|question| question.path);
+            return path.filter(|_| answer).map(Wish::Trash);
+        }
         if self.is_scanning() || self.is_saving() {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
@@ -221,7 +301,7 @@ impl Session {
             };
             format!(
                 "Showing a saved scan from {}. {next}",
-                date(time, self.disk.now())
+                date::format(time, self.disk.now())
             )
         });
         let progress = self.work.as_ref().map(|work| match work {
@@ -231,13 +311,15 @@ impl Session {
         });
         let scanned = self
             .scanned_at
-            .map(|time| format!("scanned {}", date(time, self.disk.now())));
+            .map(|time| format!("scanned {}", date::format(time, self.disk.now())));
         News {
             name: self.name.clone(),
             space: self.space,
+            trashed: self.trashed,
+            now: self.disk.now(),
             scanned: scanned.unwrap_or_default(),
             banner,
-            progress,
+            progress: progress.or_else(|| self.notice.clone()),
             problem: self.problem.clone(),
         }
     }
@@ -255,7 +337,7 @@ impl Session {
             Some(Work::Scan(worker)) => {
                 let unreadable = result(worker)?;
                 self.window.finish(unreadable);
-                self.save(unreadable);
+                self.save();
             }
             Some(Work::Load(loader)) => match loader.join().ok().flatten() {
                 Some(saved) => {
@@ -270,7 +352,7 @@ impl Session {
                 Ok(unreadable) => {
                     self.replace_tree(tree, unreadable);
                     self.is_saved_one = false;
-                    self.save(unreadable);
+                    self.save();
                 }
                 Err(problem) => self.problem = Some(problem),
             },
@@ -286,12 +368,22 @@ impl Session {
     }
 
     /// Notes the time of a scan that has just finished, and saves it.
-    fn save(&mut self, unreadable: usize) {
-        let (cache, tree) = (self.cache.clone(), Arc::clone(&self.tree));
+    fn save(&mut self) {
         let time = self.disk.now();
-        let space = self.disk.space(&self.root);
         self.scanned_at = Some(time);
-        self.space = space;
+        self.space = self.disk.space(&self.root);
+        self.trashed = 0;
+        self.keep(time);
+    }
+
+    /// Saves the scan on show, in place of the last one.
+    fn keep(&mut self, time: SystemTime) {
+        // Two at once would write the same file.
+        if let Some(saving) = self.saving.take() {
+            let _ = saving.join();
+        }
+        let (cache, tree) = (self.cache.clone(), Arc::clone(&self.tree));
+        let (unreadable, space) = (self.window.unreadable(), self.space);
         self.saving = Some(thread::spawn(move || {
             cache.save(&tree, unreadable, space, time)
         }));
@@ -318,20 +410,4 @@ fn result(worker: Worker) -> Result<usize, String> {
 
 fn stopped() -> std::io::Error {
     std::io::Error::other("the work stopped unexpectedly")
-}
-
-/// `27 December, 14:10`, with the year if it is not the same as `now`.
-#[must_use]
-pub fn date(time: SystemTime, now: SystemTime) -> String {
-    let local = |time| ZonedDateTime::try_from(time).ok();
-    // Only a damaged file could be dated beyond the year 9999.
-    let (Some(time), Some(now)) = (local(time), local(now)) else {
-        return "an unknown date".to_owned();
-    };
-    let format = if time.year() == now.year() {
-        "%-d %B, %H:%M"
-    } else {
-        "%-d %B %Y, %H:%M"
-    };
-    time.strftime(format).to_string()
 }

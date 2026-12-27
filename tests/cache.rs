@@ -21,16 +21,24 @@ fn disk(root: &str) -> Tree {
     let top = tree.top();
     let films = tree.add_folder(top, "films");
     tree.add_folder(films, "empty");
-    tree.add_file(films, "日本語 \"quoted\"\nname", 3_000_000);
+    let film = tree.add_file(films, "日本語 \"quoted\"\nname", 3_000_000);
+    tree.set_modified(film, 1_793_437_500);
     tree.add_file(top, "note", 5);
     tree.sort();
     tree
 }
 
+type Item = (PathBuf, u64, bool, Option<u64>);
+
 /// Everything in a tree, in the order it is shown.
-fn contents(tree: &Tree) -> Vec<(PathBuf, u64, bool)> {
-    fn add(tree: &Tree, id: NodeId, found: &mut Vec<(PathBuf, u64, bool)>) {
-        found.push((tree.path(id), tree.size(id), tree.is_folder(id)));
+fn contents(tree: &Tree) -> Vec<Item> {
+    fn add(tree: &Tree, id: NodeId, found: &mut Vec<Item>) {
+        found.push((
+            tree.path(id),
+            tree.size(id),
+            tree.is_folder(id),
+            tree.modified(id),
+        ));
         for &child in tree.children(id) {
             add(tree, child, found);
         }

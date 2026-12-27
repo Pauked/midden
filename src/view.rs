@@ -97,18 +97,25 @@ impl View {
         let folder = std::iter::successors(Some(self.folder), |&folder| old.parent(folder))
             .find_map(|folder| find(&folder))
             .unwrap_or(new.root());
-        let selected = self.selected.and_then(|node| {
-            let path = old.path(node);
-            let inside = new.folder_at(path.parent()?)?;
-            let mut inside = new.children(inside).iter().copied();
-            inside.find(|&node| Some(new.name(node)) == path.file_name())
-        });
+        let selected = self.selected.and_then(|node| new.node_at(&old.path(node)));
         Self {
             folder,
             selected,
             behind: self.behind.iter().filter_map(find).collect(),
             ahead: self.ahead.iter().filter_map(find).collect(),
         }
+    }
+
+    /// Leaves out what has been removed from the tree. If that is the folder on
+    /// show, the one it was in is shown.
+    pub fn leave_out_gone(&mut self, tree: &Tree) {
+        let is_here = |folder: &NodeId| !tree.is_gone(*folder);
+        self.folder = std::iter::successors(Some(self.folder), |&folder| tree.parent(folder))
+            .find(is_here)
+            .unwrap_or(tree.root());
+        self.selected = self.selected.filter(is_here);
+        self.behind.retain(is_here);
+        self.ahead.retain(is_here);
     }
 
     /// Selects what was just left, if it is in the new folder, so you can carry

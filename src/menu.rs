@@ -21,7 +21,10 @@ const FILE: &[Entry] = &[
     None,
     Some(("Scan Again", Command::Refresh)),
     Some(("Reveal in Finder", Command::Reveal)),
+    Some(("Copy Path", Command::CopyPath)),
     Some(("Add or Remove Favourite", Command::ToggleFavourite)),
+    None,
+    Some(("Move to Trash…", Command::Trash)),
     None,
     Some(("Close Window", Command::CloseWindow)),
 ];
@@ -35,6 +38,8 @@ const GO: &[Entry] = &[
 ];
 const LIST: (&str, Command) = ("Show or Hide List", Command::ToggleList);
 const WHOLE_DISK: (&str, Command) = ("Show or Hide Free Space", Command::ToggleWholeDisk);
+const COLOURS: (&str, Command) = ("Change Colours", Command::NextColours);
+const SETTINGS: (&str, Command) = ("Settings…", Command::Settings);
 const SHORTCUTS: (&str, Command) = ("Keyboard Shortcuts", Command::About);
 
 pub struct Menus {
@@ -56,9 +61,13 @@ impl Menus {
         let bar = Menu::new();
 
         let about = MenuItem::new("About midden", true, None);
+        let (label, command) = SETTINGS;
+        let settings = MenuItem::new(label, true, accelerator(command));
         let app = Submenu::new("midden", true);
         app.append_items(&[
             &about,
+            &PredefinedMenuItem::separator(),
+            &settings,
             &PredefinedMenuItem::separator(),
             &PredefinedMenuItem::hide(Some("Hide midden")),
             &PredefinedMenuItem::hide_others(None),
@@ -67,12 +76,17 @@ impl Menus {
             &PredefinedMenuItem::quit(Some("Quit midden")),
         ])?;
         items.push((about, Command::About));
+        items.push((settings, command));
 
         let file = Submenu::new("File", true);
         fill(&file, FILE, &mut items)?;
 
         let view = Submenu::new("View", true);
-        fill(&view, &[Some(LIST), Some(WHOLE_DISK), None], &mut items)?;
+        fill(
+            &view,
+            &[Some(LIST), Some(WHOLE_DISK), Some(COLOURS), None],
+            &mut items,
+        )?;
         // macOS's own, so that its usual keys for this work as well.
         view.append(&PredefinedMenuItem::fullscreen(Some("Enter Full Screen")))?;
 
@@ -150,15 +164,17 @@ fn accelerator(command: Command) -> Option<Accelerator> {
 
 #[cfg(test)]
 mod tests {
-    use super::{FILE, GO, LIST, SHORTCUTS, WHOLE_DISK, accelerator};
+    use super::{COLOURS, FILE, GO, LIST, SETTINGS, SHORTCUTS, WHOLE_DISK, accelerator};
 
     #[test]
     fn every_item_shows_its_shortcut() {
-        let entries = FILE
-            .iter()
-            .chain(GO)
-            .flatten()
-            .chain([&LIST, &WHOLE_DISK, &SHORTCUTS]);
+        let entries = FILE.iter().chain(GO).flatten().chain([
+            &LIST,
+            &WHOLE_DISK,
+            &COLOURS,
+            &SETTINGS,
+            &SHORTCUTS,
+        ]);
         for &(label, command) in entries {
             assert!(accelerator(command).is_some(), "none for {label}");
         }

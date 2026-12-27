@@ -31,6 +31,8 @@ pub enum Kind {
         size: u64,
         links: u32,
         id: u64,
+        /// When it was last changed, in seconds since 1970.
+        modified: u64,
     },
     Unreadable,
 }
@@ -96,6 +98,7 @@ impl Folder {
                 | ATTR_CMN_ERROR
                 | libc::ATTR_CMN_NAME
                 | libc::ATTR_CMN_OBJTYPE
+                | libc::ATTR_CMN_MODTIME
                 | libc::ATTR_CMN_FILEID,
             volattr: 0,
             dirattr: 0,
@@ -167,6 +170,14 @@ fn parse(record: &[u8]) -> Option<Entry> {
             kind: Kind::Folder,
         });
     }
+    let modified = if common & libc::ATTR_CMN_MODTIME != 0 {
+        let seconds = fields.u64()?;
+        let _nanoseconds = fields.u64()?;
+        // Before 1970 it is negative, which a disk only says by mistake.
+        i64::try_from(seconds).map_or(0, i64::unsigned_abs)
+    } else {
+        0
+    };
     let id = if common & libc::ATTR_CMN_FILEID != 0 {
         fields.u64()?
     } else {
@@ -184,7 +195,12 @@ fn parse(record: &[u8]) -> Option<Entry> {
     };
     Some(Entry {
         name,
-        kind: Kind::File { size, links, id },
+        kind: Kind::File {
+            size,
+            links,
+            id,
+            modified,
+        },
     })
 }
 

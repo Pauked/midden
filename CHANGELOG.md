@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.11
+
+### Added
+
+- Move to Trash, from an item's menu, the File menu or `Command-Delete`. It always asks first, showing the path, the size and how many files, and never deletes. It refuses drives, your home folder and its usual folders, anything of macOS's, and anything that has changed since the scan. What was moved leaves the map at once, and shows as "Moved to the Trash" on a whole drive, as the space is still in use
+- Resting the pointer on something says its share of the folder it is in, how many files it holds and when it last changed
+- The map can be coloured by size or by kind of file, with a key to the colours: `Command-J`, or in the settings
+- Settings (`Command-,`): the colours, what is shown, and how much space saved scans take up, with a button to clear them
+- Each part of the path across the top has the same menu as an item on the map, so any of them can be copied or revealed
+- `Option-Command-C` copies the path of what is selected, as in the Finder
+
+### Changed
+
+- Scans of an external SSD are at least a fifth quicker, by reading folders that are close together on the disk one after the other
+- Saved scans also keep when files last changed, so older ones are ignored and each folder is scanned afresh once
+
 ## 0.0.10
 
 ### Added

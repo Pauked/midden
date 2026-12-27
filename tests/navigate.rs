@@ -30,6 +30,7 @@ fn mac(store: Store) -> Mac {
         drives: Vec::new,
         choose_folder: || None,
         reveal: |_| Ok(()),
+        trash: |_| Ok(()),
     }
 }
 

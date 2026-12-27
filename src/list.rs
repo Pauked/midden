@@ -1,13 +1,17 @@
 //! What is in the folder on show, as a list beside the map. It names even the
 //! files the map has no room for.
 
+use std::time::SystemTime;
+
 use eframe::egui::{
     Align2, Color32, FontId, Id, Rect, ScrollArea, Sense, Shape, TextStyle, TextWrapMode, Ui,
     WidgetInfo, WidgetText, accesskit::Role, pos2, vec2,
 };
 
+use crate::colour;
+use crate::details;
 use crate::item_menu;
-use crate::map;
+use crate::settings::Settings;
 use crate::size;
 use crate::tree::{NodeId, Tree};
 use crate::view::View;
@@ -72,7 +76,15 @@ impl List {
         self.order = None;
     }
 
-    pub fn draw(&mut self, ui: &mut Ui, tree: &Tree, view: &View, is_scanning: bool) -> Pointer {
+    pub fn draw(
+        &mut self,
+        ui: &mut Ui,
+        tree: &Tree,
+        view: &View,
+        is_scanning: bool,
+        settings: &Settings,
+        now: SystemTime,
+    ) -> Pointer {
         let folder = view.folder();
         self.put_in_order(ui, tree, folder, is_scanning);
         let items = self.order.as_ref().map_or(&[][..], |order| &order.items);
@@ -99,15 +111,16 @@ impl List {
                 // Only the rows in sight, so a very full folder costs no more.
                 let first = (visible.top() / ROW_HEIGHT).floor() as usize;
                 let last = (visible.bottom() / ROW_HEIGHT).ceil() as usize;
-                let colour = map::level_colour(tree.depth(folder));
+                let depth = tree.depth(folder);
                 let in_sight = items.iter().enumerate().take(last).skip(first);
                 for (index, &item) in in_sight {
                     let share = tree.size(item) as f32 / tree.size(folder).max(1) as f32;
                     let look = Look {
                         rect: row(index),
-                        bar: colour,
+                        bar: colour::of(tree, item, depth, settings.colour_by),
                         share,
                         is_marked: Some(item) == marked,
+                        details: settings.shows_details.then_some(now),
                     };
                     draw_row(ui, tree, item, &look, &mut pointer);
                 }
@@ -145,6 +158,8 @@ struct Look {
     /// How much of the folder this item is, from 0 to 1.
     share: f32,
     is_marked: bool,
+    /// The date to go by, if there is more to say about it.
+    details: Option<SystemTime>,
 }
 
 fn draw_row(ui: &Ui, tree: &Tree, item: NodeId, look: &Look, pointer: &mut Pointer) {
@@ -166,6 +181,9 @@ fn draw_row(ui: &Ui, tree: &Tree, item: NodeId, look: &Look, pointer: &mut Point
         pointer.double_clicked = response.double_clicked();
     }
 
+    if let Some(now) = look.details {
+        details::show(&response, tree, item, now);
+    }
     if let Some(wish) = item_menu::show(&response, || tree.path(item)) {
         pointer.wish = Some(wish);
     }

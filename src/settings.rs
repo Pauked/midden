@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::colour::ColourBy;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -13,6 +15,9 @@ pub struct Settings {
     /// Free space and the rest, beside the files on a drive.
     pub shows_whole_disk: bool,
     pub list_width: u16,
+    pub colour_by: ColourBy,
+    /// About what the pointer rests on.
+    pub shows_details: bool,
     pub favourites: Vec<PathBuf>,
 }
 
@@ -22,6 +27,8 @@ impl Default for Settings {
             shows_list: true,
             shows_whole_disk: true,
             list_width: 260,
+            colour_by: ColourBy::default(),
+            shows_details: true,
             favourites: Vec::new(),
         }
     }

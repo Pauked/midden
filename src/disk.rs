@@ -19,8 +19,8 @@ pub struct Space {
 pub trait Disk: Sync {
     /// The full path of a folder, or why it can't be opened.
     fn find(&self, path: &Path) -> Result<PathBuf, String>;
-    /// Whether a file or folder is still there.
-    fn holds(&self, path: &Path) -> bool;
+    /// What is there now: `true` for a folder, `false` for a file.
+    fn is_folder(&self, path: &Path) -> Option<bool>;
     /// The names of the folders directly inside one.
     fn folders_in(&self, folder: &Path) -> Vec<String>;
     /// What to call a drive or folder.
@@ -44,8 +44,8 @@ impl Disk for MacDisk {
         }
     }
 
-    fn holds(&self, path: &Path) -> bool {
-        fs::symlink_metadata(path).is_ok()
+    fn is_folder(&self, path: &Path) -> Option<bool> {
+        Some(fs::symlink_metadata(path).ok()?.is_dir())
     }
 
     fn folders_in(&self, folder: &Path) -> Vec<String> {
