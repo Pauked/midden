@@ -88,6 +88,12 @@ To draw its screens as `<dir>/<shot>/midden.png`, the same every run:
 cargo run --release --example screens -- --config midden.demo.toml --out-dir <dir>
 ```
 
+Or a film of it being used, as numbered pictures in `<dir>/frames`, 30 a second:
+
+```sh
+cargo run --release --example reel -- --config midden.demo.toml --out-dir <dir>
+```
+
 ## Docs
 
 | Doc | Covers |

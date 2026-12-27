@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.9
+
+### Added
+
+- `cargo run --example reel` draws a short film of the demo, a disk being scanned and looked into, the same every run
+
 ## 0.0.8
 
 ### Added
