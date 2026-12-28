@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.20
+
+### Changed
+
+- In the demo, a few things have changed since its saved scan, so refreshing it has something to show under Changes. Nothing else works differently
+
 ## 0.0.19
 
 ### Changed

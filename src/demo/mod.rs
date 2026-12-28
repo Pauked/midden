@@ -27,6 +27,7 @@ const NOW: u64 = 1_793_629_920;
 const LAST_SCAN: u64 = 1_793_437_500;
 /// In use on the main disk, but hidden from a scan, as on a real Mac.
 pub const NOT_IN_SCAN: u64 = 24_000_000_000;
+const MAIN_TOTAL: u64 = 994_662_584_320;
 /// About how long a scan pretends to take, so the map can be seen filling in.
 const SCAN_TIME: Duration = Duration::from_secs(2);
 
@@ -38,12 +39,17 @@ pub enum DemoError {
     Settings(#[from] SettingsError),
 }
 
-/// The invented Mac, with a scan of its main disk saved two days ago. `folder`
-/// is for its settings and saved scans, and should start empty.
+/// The invented Mac, with a scan of its main disk saved two days ago, since
+/// when a few things have changed. `folder` is for its settings and saved scans, and should start empty.
 pub fn mac(folder: &Path) -> Result<Mac, DemoError> {
     let scans = Cache::new(folder.join("scans"));
-    let space = DemoDisk.space(Path::new("/"));
-    let disk = SharedTree::new(main_disk());
+    let disk = contents::main_disk_before();
+    let used = disk.size(disk.root()) + NOT_IN_SCAN;
+    let space = Some(Space {
+        total: MAIN_TOTAL,
+        free: MAIN_TOTAL.saturating_sub(used),
+    });
+    let disk = SharedTree::new(disk);
     scans.save(&disk, 0, space, time(LAST_SCAN))?;
     let store = Store::new(folder.join("settings.toml"));
     let home = PathBuf::from(HOME);
@@ -85,7 +91,7 @@ pub fn drives() -> Vec<Drive> {
         free: total.saturating_sub(tree.size(tree.root()) + hidden),
     };
     vec![
-        drive(&main_disk(), 994_662_584_320, NOT_IN_SCAN),
+        drive(&main_disk(), MAIN_TOTAL, NOT_IN_SCAN),
         drive(&photos_disk(), 2_000_398_934_016, 0),
     ]
 }

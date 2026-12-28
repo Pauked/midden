@@ -1,4 +1,4 @@
-//! A short film of midden for the portfolio: a disk being scanned, then a look
+//! A short film of midden for showing people: a disk being scanned, then a look
 //! inside it. Writes `<dir>/frames/NNNNN.png`, 30 a second, the same every run.
 //!
 //! cargo run --release --example reel -- --config <demo.toml> --out-dir <dir>

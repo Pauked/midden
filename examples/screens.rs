@@ -1,4 +1,4 @@
-//! midden's screens for the portfolio, drawn off-screen from the demo and
+//! midden's screens, for showing people, drawn off-screen from the demo and
 //! written as `<dir>/<shot>/midden.png`. The same pictures every run.
 //!
 //! cargo run --release --example screens -- --config <demo.toml> --out-dir <dir>
@@ -32,7 +32,7 @@ type Window = Harness<'static, App>;
 /// What to do before a picture, starting from the start screen.
 type Prepare = fn(&mut Window);
 
-const SHOTS: [(&str, Prepare); 8] = [
+const SHOTS: [(&str, Prepare); 10] = [
     ("start", |_| {}),
     ("map", |window| {
         open_afresh(window);
@@ -46,6 +46,20 @@ const SHOTS: [(&str, Prepare); 8] = [
     ("biggest", |window| {
         open_afresh(window);
         press(window, Modifiers::COMMAND, Key::B);
+    }),
+    ("changes", |window| {
+        open_afresh(window);
+        window.get_by_label("Changes").click_accesskit();
+        window.run_steps(3);
+    }),
+    ("find", |window| {
+        open_afresh(window);
+        press(window, Modifiers::COMMAND, Key::F);
+        window
+            .get_by_role(eframe::egui::accesskit::Role::TextInput)
+            .type_text(".mkv .mov");
+        window.run_steps(3);
+        wait(window);
     }),
     ("trash", |window| {
         open_afresh(window);
@@ -79,7 +93,7 @@ fn main() -> Result<()> {
         "screens only runs with environment = \"demo\" in the --config file"
     );
     for (name, prepare) in SHOTS {
-        // Showcase titles a picture's window with its file name.
+        // The file name is what a frame drawn round the picture would show.
         let folder = args.out_dir.join(name);
         fs::create_dir_all(&folder).with_context(|| format!("creating {}", folder.display()))?;
         let file = folder.join("midden.png");

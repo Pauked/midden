@@ -269,7 +269,7 @@ fn what_is_moved_to_the_trash_is_still_in_use() -> TestResult {
     wait(&mut harness);
     harness.state_mut().ask(Command::Top);
     harness.run_steps(3);
-    assert!(can_point_at(&mut harness, "Moved to the Trash  ·  31.5 GB"));
+    assert!(can_point_at(&mut harness, "Moved to the Trash  ·  24.9 GB"));
     assert!(can_point_at(&mut harness, "Not in this scan  ·  24.0 GB"));
     Ok(())
 }
@@ -344,9 +344,15 @@ fn with_no_list_the_arrows_go_from_block_to_block() -> TestResult {
 fn says_how_much_of_the_drive_is_free_at_every_level() -> TestResult {
     let folder = tempdir()?;
     let mut harness = window(&folder)?;
-    harness.state_mut().open(Path::new("/"));
-    wait(&mut harness);
-    harness.state_mut().open(Path::new("/Users/alex"));
+    for (path, free) in [("/", "336 GB"), ("/Users/alex", "336 GB")] {
+        harness.state_mut().open(Path::new(path));
+        wait(&mut harness);
+        let text = format!("{free} free of 994 GB");
+        assert!(harness.query_by_label(&text).is_some(), "{text}");
+    }
+    // Less has been free since the scan that was saved.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    harness.run_steps(3);
     wait(&mut harness);
     assert!(harness.query_by_label("311 GB free of 994 GB").is_some());
     Ok(())
@@ -436,5 +442,34 @@ fn stopping_a_first_scan_goes_back_to_the_start() -> TestResult {
     // Half a scan is not kept.
     let scans = Cache::new(folder.path().join("scans"));
     assert!(scans.saved_at(photos).is_none());
+    Ok(())
+}
+
+#[test]
+fn a_refresh_shows_what_has_changed_since_the_saved_scan() -> TestResult {
+    let folder = tempdir()?;
+    let mut harness = window(&folder)?;
+    harness.state_mut().open(Path::new("/"));
+    wait(&mut harness);
+    assert!(harness.query_by_label("Changes").is_none());
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    harness.run_steps(3);
+    wait(&mut harness);
+    harness.get_by_label("Changes").click();
+    harness.run_steps(3);
+    let total = "+24.5 GB since 31 October, 09:05";
+    assert!(harness.query_by_label(total).is_some());
+    // Something new, something gone and something larger.
+    for (name, grown) in [
+        ("Metropolis (1927).mkv", "+31.2 GB"),
+        ("Old Linux.vm", "-24.0 GB"),
+        ("containers.raw", "+4.7 GB"),
+    ] {
+        let row = harness.query_by_label_contains(name);
+        let row = row.ok_or_else(|| format!("no {name}"))?;
+        let row = row.accesskit_node();
+        let said = row.value().or(row.label()).unwrap_or_default();
+        assert!(said.contains(grown), "{said}");
+    }
     Ok(())
 }

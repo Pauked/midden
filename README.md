@@ -132,7 +132,8 @@ midden --config midden.demo.toml
 - Its two disks exist only in memory and its date is always 2 November 2026.
   It can't open, list or reveal anything real.
 - It opens with a scan saved two days before, and a new scan takes about two
-  seconds, so the map can be seen filling in.
+  seconds, so the map can be seen filling in. A few things have changed since,
+  so a refresh has something to show under **Changes**.
 - Its settings and saved scans go in a `midden-demo` temporary folder, emptied
   each time it starts.
 

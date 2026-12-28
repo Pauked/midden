@@ -223,6 +223,39 @@ pub const MAIN: &[Files] = &[
     ),
 ];
 
+/// What was different on the main disk when its saved scan was made, so that a
+/// refresh has something to show. Each takes the place of the same files in
+/// [`MAIN`], and none at all means they are new.
+const MAIN_BEFORE: &[Files] = &[
+    Files("Users/alex/Movies/Films", 0, 0, "Metropolis (1927).mkv"),
+    Files("Users/alex/Documents/Talks", 0, 0, "slides-#.key"),
+    Files(
+        "Users/alex/Virtual Machines/Old Linux.vm",
+        10,
+        24_000,
+        "disk-#.img",
+    ),
+    Files(
+        "Users/alex/Developer/lantern/target/debug/deps",
+        470,
+        11_200,
+        "liblantern-#.rlib",
+    ),
+    Files("Users/alex/Downloads", 0, 0, "linux-desktop-arm64 (1).iso"),
+    Files(
+        "Users/alex/Library/Containers/Containers.app",
+        1,
+        38_200,
+        "containers.raw",
+    ),
+    Files(
+        "Users/alex/Library/Caches/Packages",
+        230,
+        9_900,
+        "package-#.tar.gz",
+    ),
+];
+
 pub const PHOTOS: &[Files] = &[
     Files("2019/Iceland", 320, 64_000, "DSC_#.nef"),
     Files("2020/Garden", 180, 31_000, "DSC_#.nef"),
@@ -239,7 +272,16 @@ pub const PHOTOS: &[Files] = &[
     Files("Catalogue Backups", 14, 26_000, "catalogue-#.zip"),
 ];
 
-pub fn build(root: &str, contents: &[Files]) -> Tree {
+pub fn main_disk_before() -> Tree {
+    let is_same = |now: &&Files| {
+        let mut before = MAIN_BEFORE.iter();
+        !before.any(|before| (before.0, before.3) == (now.0, now.3))
+    };
+    let there = MAIN_BEFORE.iter().filter(|before| before.1 > 0);
+    build("/", MAIN.iter().filter(is_same).chain(there))
+}
+
+pub fn build<'a>(root: &str, contents: impl IntoIterator<Item = &'a Files>) -> Tree {
     let mut tree = Tree::new(root);
     let mut folders: HashMap<String, FolderId> = HashMap::new();
     for Files(path, count, megabytes, name) in contents {
