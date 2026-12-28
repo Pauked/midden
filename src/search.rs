@@ -171,20 +171,29 @@ impl Search {
         }
     }
 
-    /// The box, and how much was found in `folder`.
-    pub fn draw(&mut self, ui: &mut Ui, tree: &Tree, folder: NodeId, history: &mut History) {
+    /// The box, and how much was found in `folder`. `true` if help is wanted.
+    pub fn draw(
+        &mut self,
+        ui: &mut Ui,
+        tree: &Tree,
+        folder: NodeId,
+        history: &mut History,
+    ) -> bool {
         if let Some(text) = self.memory.put_away.take() {
             history.add(&text, self.memory.unfinished.take().as_deref());
         }
         if !self.is_open {
-            return;
+            return false;
         }
+        let mut wants_help = false;
         Panel::top("find").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.set_height(26.0);
                 ui.label("Find");
                 self.text_box(ui, history);
                 self.recent(ui, history);
+                let help = ui.button("?").on_hover_text("What can be typed here");
+                wants_help = help.clicked();
                 if let Some(found) = &self.found {
                     if ui.checkbox(&mut self.is_only, "Only These").changed() {
                         self.version += 1;
@@ -197,6 +206,7 @@ impl Search {
             });
         });
         self.remember(ui, tree, history);
+        wants_help
     }
 
     /// Once it has been left alone for a moment, and only if it found something,

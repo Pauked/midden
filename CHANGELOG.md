@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.17
+
+### Added
+
+- **Help**, in the app: what the map shows, what can be typed to find files, what "Not in this scan" is, what midden will and won't move to the Trash, and what it keeps on your Mac. It is under Help > midden Help, `F1`, and on the start screen and in About, and the **?** beside the Find box goes straight to what can be typed there
+
+### Fixed
+
+- The keyboard shortcuts open at their full size, without sliding
+
 ## 0.0.16
 
 ### Added

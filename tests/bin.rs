@@ -50,6 +50,16 @@ fn says_bin_all_the_way_through_where_the_mac_does() -> Result<(), Box<dyn Error
     assert!(says(&harness, "Move it to the Bin, after asking"));
     assert!(!says(&harness, "Trash"));
     harness.get_by_label("Close").click();
+    harness.run_steps(6);
+    assert!(!says(&harness, "Keyboard Shortcuts"));
+
+    harness.state_mut().ask(Command::Help);
+    harness.run_steps(6);
+    harness.get_by_label("Moving to Bin").click();
+    harness.run_steps(3);
+    assert!(says(&harness, "once you empty the Bin"));
+    assert!(!says(&harness, "Trash"));
+    harness.get_by_label("Close").click();
     harness.run_steps(3);
 
     harness.get_by_label_contains("films, ").click_secondary();

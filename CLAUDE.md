@@ -13,6 +13,7 @@ Global rules in `~/.claude/CLAUDE.md` apply. Brief: `project/BRIEF.md` (gitignor
 - Changing what a saved scan holds means a new number in its `MAGIC`, so old files are ignored.
 - During a scan, the scanner and the window share one tree (`SharedTree`). Hold its lock briefly, use `read` unless changing it, never call `read` twice on one thread, and don't rely on the order of `children` until the scan has sorted it.
 - `find` works out what matches for every folder in one look, off the main thread (`search`). Anything that takes more than a few milliseconds on a disk of millions of files belongs there too, as speed is the point of midden.
+- When what the app does changes, `help` has to say so as well as the README. A test tries its search examples.
 - The Trash is named by `words::trash`, settled once at the start. Never write the word for the user any other way.
 - `Tree` hides how nodes are stored. Read it through its methods, so the storage can change when the scanner needs it to.
 - Written from scratch: read SpaceMonger for how it behaves, but don't copy code or tests from it or its fork.

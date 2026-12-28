@@ -48,6 +48,7 @@ const WHOLE_DISK: (&str, Command) = ("Show or Hide Free Space", Command::ToggleW
 const COLOURS: (&str, Command) = ("Change Colours", Command::NextColours);
 const SETTINGS: (&str, Command) = ("Settings…", Command::Settings);
 const LOG: (&str, Command) = ("Show Log in Finder", Command::ShowLog);
+const HELP: (&str, Command) = ("midden Help", Command::Help);
 const SHORTCUTS: (&str, Command) = ("Keyboard Shortcuts", Command::Shortcuts);
 
 pub struct Menus {
@@ -115,7 +116,7 @@ impl Menus {
         ])?;
 
         let help = Submenu::new("Help", true);
-        fill(&help, &[Some(SHORTCUTS), Some(LOG)], &mut items)?;
+        fill(&help, &[Some(HELP), Some(SHORTCUTS), Some(LOG)], &mut items)?;
 
         bar.append_items(&[&app, &file, &view, &go, &window, &help])?;
         bar.init_for_nsapp();

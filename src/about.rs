@@ -6,8 +6,13 @@ use crate::app_icon;
 
 const ICON_SIZE: f32 = 72.0;
 
-/// `true` once it should close.
-pub fn draw(ui: &Ui) -> bool {
+pub enum Choice {
+    Close,
+    /// In place of this window.
+    Help,
+}
+
+pub fn draw(ui: &Ui) -> Option<Choice> {
     let modal = Modal::new(Id::unique("about")).show(ui.ctx(), |ui| {
         ui.set_width(360.0_f32.min(ui.ctx().content_rect().width() - 40.0));
         ui.horizontal(|ui| {
@@ -23,9 +28,16 @@ pub fn draw(ui: &Ui) -> bool {
         ui.label("Made by Paul Healey.");
         ui.weak("Inspired by SpaceMonger, by Sean Werkema.");
         ui.add_space(6.0);
-        ui.button("Close").clicked()
+        ui.horizontal(|ui| {
+            let closes = ui.button("Close").clicked();
+            let helps = ui.button("Help").clicked();
+            let help = helps.then_some(Choice::Help);
+            help.or(closes.then_some(Choice::Close))
+        })
+        .inner
     });
-    modal.inner || modal.should_close()
+    let closes = modal.should_close().then_some(Choice::Close);
+    modal.inner.or(closes)
 }
 
 /// Drawn the first time, for the sharpest screen there is, and kept.

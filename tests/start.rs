@@ -302,7 +302,7 @@ fn tab_leaves_an_empty_box_for_the_buttons_and_drives() {
     let mut harness = window(App::new(mac(Path::new("/Users/sam"), Store::default())));
     press(&mut harness, Key::Tab);
     assert!(focused(&harness, "Choose Folder…"));
-    for _ in ["About", "Shortcuts", "Photos"] {
+    for _ in ["About", "Shortcuts", "Help", "Photos"] {
         press(&mut harness, Key::Tab);
     }
     assert!(focused(&harness, "Photos,"));

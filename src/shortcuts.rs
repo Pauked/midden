@@ -14,8 +14,11 @@ pub fn draw(ui: &Ui) -> bool {
         let screen = ui.ctx().content_rect().size();
         let has_room = screen.x >= ROOM_FOR_TWO;
         ui.heading("Keyboard Shortcuts");
+        let height = (screen.y - 130.0).max(80.0);
         ScrollArea::vertical()
-            .max_height((screen.y - 130.0).max(80.0))
+            .max_height(height)
+            // Or it grows to its size a little with every frame.
+            .min_scrolled_height(height)
             .show(ui, |ui| {
                 if has_room {
                     ui.horizontal_top(|ui| {

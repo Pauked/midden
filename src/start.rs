@@ -24,6 +24,7 @@ pub enum Choice {
     Back,
     About,
     Shortcuts,
+    Help,
 }
 
 pub struct Start<'a> {
@@ -79,6 +80,9 @@ impl Start<'_> {
             }
             if button(ui, "Shortcuts") {
                 choice = Some(Choice::Shortcuts);
+            }
+            if button(ui, "Help") {
+                choice = Some(Choice::Help);
             }
         });
 

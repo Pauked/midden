@@ -37,6 +37,7 @@ pub enum Wish {
     GoToFolder,
     Find,
     About,
+    HelpFinding,
     Refresh,
     Settings,
     Reveal(PathBuf),
@@ -338,7 +339,9 @@ impl Window {
             wish = Some(Wish::Refresh);
         }
         let folder = self.view.folder();
-        self.search.draw(ui, tree, folder, &mut settings.searches);
+        if self.search.draw(ui, tree, folder, &mut settings.searches) {
+            wish = Some(Wish::HelpFinding);
+        }
         self.let_go_of_unfound();
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui, tree, news));
         legend(ui, settings.colour_by);

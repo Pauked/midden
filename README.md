@@ -65,8 +65,10 @@ Nothing is scanned until you pick it, and it is only ever read.
 | `Control-Command-F` | Fill the screen, or stop |
 | `Command-M`, `Command-W` | Minimise or close the window |
 | `?` or `Command-/` | Show these shortcuts |
+| `F1` | Show the help |
 
-Most of these are in the menus too.
+Most of these are in the menus too, and **Help > midden Help** has the short
+version of this page.
 
 Nothing is ever deleted, only moved to the Trash (the Bin, on a Mac in British
 English), and only after asking. midden won't move a whole drive, your home folder or the usual folders in it, anything

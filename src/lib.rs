@@ -14,6 +14,7 @@ mod details;
 pub mod disk;
 pub mod find;
 mod goto;
+mod help;
 pub mod history;
 mod icon;
 mod item_menu;

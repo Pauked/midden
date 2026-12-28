@@ -12,6 +12,7 @@ use crate::cache::Cache;
 use crate::date;
 use crate::disk::{Disk, Drive};
 use crate::goto::{GoTo, Known};
+use crate::help::{self, Topic};
 use crate::keys::{self, Command, Listen};
 use crate::options::{self, Picked};
 use crate::search;
@@ -110,6 +111,7 @@ enum Screen {
 enum Front {
     About,
     Shortcuts,
+    Help(Topic),
 }
 
 #[derive(Debug)]
@@ -125,6 +127,7 @@ enum Action {
     Show(Screen),
     About,
     Shortcuts,
+    Help(Topic),
     Settings,
 }
 
@@ -262,7 +265,8 @@ impl App {
             | Command::OpenFavourite(_)
             | Command::Settings
             | Command::About
-            | Command::Shortcuts => true,
+            | Command::Shortcuts
+            | Command::Help => true,
             Command::ShowLog => self.mac.log.is_some(),
             Command::Forward => self.session.is_some(),
             // While typing, its keys are for clearing the text.
@@ -382,12 +386,20 @@ impl App {
             Some(Action::Trash(paths)) => self.trash(&paths),
             Some(Action::About) => self.front = Some(Front::About),
             Some(Action::Shortcuts) => self.front = Some(Front::Shortcuts),
+            Some(Action::Help(topic)) => self.front = Some(Front::Help(topic)),
             Some(Action::Settings) => self.shows_settings = Some(self.mac.scans.usage()),
             None => {}
         }
-        let closes = match self.front {
-            Some(Front::About) => about::draw(ui),
+        let closes = match &mut self.front {
+            Some(Front::About) => match about::draw(ui) {
+                Some(about::Choice::Help) => {
+                    self.front = Some(Front::Help(Topic::Map));
+                    false
+                }
+                choice => choice.is_some(),
+            },
             Some(Front::Shortcuts) => shortcuts::draw(ui),
+            Some(Front::Help(topic)) => help::draw(ui, topic),
             None => false,
         };
         if closes {
@@ -458,6 +470,8 @@ impl App {
             Command::ShowDrives => Some(Action::Show(Screen::Start)),
             Command::About => Some(Action::About),
             Command::Shortcuts => Some(Action::Shortcuts),
+            Command::Help if self.is_typing => Some(Action::Help(Topic::Finding)),
+            Command::Help => Some(Action::Help(Topic::Map)),
             Command::Settings => Some(Action::Settings),
             Command::ShowLog => self.mac.log.clone().map(Action::Reveal),
             Command::OpenFavourite(index) => {
@@ -536,6 +550,7 @@ impl App {
             Choice::Back => Action::Show(Screen::Map),
             Choice::About => Action::About,
             Choice::Shortcuts => Action::Shortcuts,
+            Choice::Help => Action::Help(Topic::Map),
         })
     }
 
@@ -551,6 +566,7 @@ impl App {
             Wish::OpenAnother => Some(Action::Show(Screen::Start)),
             Wish::GoToFolder => Some(Action::Show(Screen::GoToFolder)),
             Wish::About => Some(Action::About),
+            Wish::HelpFinding => Some(Action::Help(Topic::Finding)),
             Wish::Settings => Some(Action::Settings),
             Wish::AskToTrash(paths) => Some(Action::AskToTrash(paths)),
             Wish::Trash(paths) => Some(Action::Trash(paths)),

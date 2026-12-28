@@ -39,6 +39,7 @@ pub enum Command {
     OpenFavourite(usize),
     About,
     Shortcuts,
+    Help,
     ShowLog,
     FullScreen,
     Minimise,
@@ -92,6 +93,7 @@ impl Group {
             | Command::Settings
             | Command::About
             | Command::Shortcuts
+            | Command::Help
             | Command::ShowLog
             | Command::FullScreen
             | Command::Minimise
@@ -281,6 +283,11 @@ const BINDINGS: &[Binding] = &[
         does: "Show this window",
     },
     Binding {
+        command: Command::Help,
+        keys: &[key(NONE, Key::F1)],
+        does: "Show the help",
+    },
+    Binding {
         command: Command::FullScreen,
         keys: &[key(CONTROL_COMMAND, Key::F)],
         does: "Fill the screen, or stop",
@@ -320,6 +327,9 @@ pub fn pressed(ui: &Ui, listen: Listen) -> Option<Command> {
     let mut all: Vec<(KeyboardShortcut, Command)> = bound
         .chain(favourites)
         .filter(|(keys, command)| match listen {
+            Listen::ForWindow => command.is_for_window(),
+            // Its key types nothing.
+            _ if *command == Command::Help => true,
             Listen::All => true,
             Listen::WithArrows => keys.modifiers.command || is_arrow(keys.logical_key),
             Listen::WithCommand => keys.modifiers.command,
@@ -328,7 +338,6 @@ pub fn pressed(ui: &Ui, listen: Listen) -> Option<Command> {
                 Command::SelectNext | Command::OpenSelected => true,
                 _ => keys.modifiers.command,
             },
-            Listen::ForWindow => command.is_for_window(),
         })
         .collect();
     // Those with more keys held first, as the same keys without them would match as well.
