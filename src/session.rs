@@ -74,7 +74,10 @@ impl Session {
         Self::with(tree, Some(Work::Load(loader)), cache, disk)
     }
 
-    fn scan(root: PathBuf, cache: Cache, disk: &'static dyn Disk) -> Self {
+    /// Scans `root`, even if there is a saved scan, which the new one replaces
+    /// when it ends.
+    #[must_use]
+    pub fn scan(root: PathBuf, cache: Cache, disk: &'static dyn Disk) -> Self {
         let progress = Progress::start(disk.items(&root));
         let (tree, worker) = start_scan(disk, root);
         Self::with(tree, Some(Work::Scan(progress, worker)), cache, disk)

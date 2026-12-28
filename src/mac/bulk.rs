@@ -18,6 +18,9 @@ pub const PART: usize = 10_000;
 const ATTR_CMN_ERROR: u32 = 0x2000_0000;
 /// `VDIR` from `<sys/vnode.h>`.
 const TYPE_FOLDER: u32 = 2;
+/// Missing from `libc`; from `<sys/stat.h>`. Only in the cloud: a folder that
+/// has not been fetched, or a file that has not been downloaded.
+const SF_DATALESS: u32 = 0x4000_0000;
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub struct Entry {
@@ -28,6 +31,9 @@ pub struct Entry {
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Folder,
+    /// A folder whose contents are only in the cloud, so nothing in it is on
+    /// this disk. Opening it would have them fetched, which is slow.
+    CloudFolder,
     /// Anything else, including a symbolic link itself.
     File {
         /// Bytes used on disk.
@@ -108,6 +114,7 @@ impl Folder {
                 | libc::ATTR_CMN_NAME
                 | libc::ATTR_CMN_OBJTYPE
                 | libc::ATTR_CMN_MODTIME
+                | libc::ATTR_CMN_FLAGS
                 | libc::ATTR_CMN_FILEID,
             volattr: 0,
             dirattr: 0,
@@ -173,12 +180,7 @@ fn parse(record: &[u8]) -> Option<Entry> {
             kind: Kind::Unreadable,
         });
     }
-    if fields.u32()? == TYPE_FOLDER {
-        return Some(Entry {
-            name,
-            kind: Kind::Folder,
-        });
-    }
+    let is_folder = fields.u32()? == TYPE_FOLDER;
     let modified = if common & libc::ATTR_CMN_MODTIME != 0 {
         let seconds = fields.u64()?;
         let _nanoseconds = fields.u64()?;
@@ -187,6 +189,18 @@ fn parse(record: &[u8]) -> Option<Entry> {
     } else {
         0
     };
+    let flags = if common & libc::ATTR_CMN_FLAGS != 0 {
+        fields.u32()?
+    } else {
+        0
+    };
+    if is_folder {
+        let kind = match flags & SF_DATALESS {
+            0 => Kind::Folder,
+            _ => Kind::CloudFolder,
+        };
+        return Some(Entry { name, kind });
+    }
     let id = if common & libc::ATTR_CMN_FILEID != 0 {
         fields.u64()?
     } else {
@@ -242,12 +256,72 @@ impl Fields<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Records, parse};
+    use super::{Entry, Kind, Records, SF_DATALESS, TYPE_FOLDER, parse};
+
+    const TYPE_FILE: u32 = 1;
+
+    /// A record as `getattrlistbulk` writes it, without its length: every
+    /// attribute midden asks for, in their order, then the name.
+    fn record(kind: u32, flags: u32) -> Vec<u8> {
+        let common = libc::ATTR_CMN_RETURNED_ATTRS
+            | libc::ATTR_CMN_NAME
+            | libc::ATTR_CMN_OBJTYPE
+            | libc::ATTR_CMN_MODTIME
+            | libc::ATTR_CMN_FLAGS
+            | libc::ATTR_CMN_FILEID;
+        let file = libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_ALLOCSIZE;
+        let name = b"thing\0";
+        let mut fields: Vec<u8> = [common, 0, 0, file, 0]
+            .iter()
+            .flat_map(|field| field.to_ne_bytes())
+            .collect();
+        let name_field = fields.len();
+        fields.extend([0; 8]);
+        fields.extend(kind.to_ne_bytes());
+        fields.extend(1_700_000_000_u64.to_ne_bytes());
+        fields.extend(0_u64.to_ne_bytes());
+        fields.extend(flags.to_ne_bytes());
+        fields.extend(42_u64.to_ne_bytes());
+        if kind == TYPE_FILE {
+            fields.extend(1_u32.to_ne_bytes());
+            fields.extend(4096_u64.to_ne_bytes());
+        }
+        let offset = u32::try_from(fields.len() - name_field).unwrap_or(0);
+        fields[name_field..name_field + 4].copy_from_slice(&offset.to_ne_bytes());
+        fields[name_field + 4..name_field + 8].copy_from_slice(&6_u32.to_ne_bytes());
+        fields.extend(name);
+        fields
+    }
+
+    fn kind(record: &[u8]) -> Option<Kind> {
+        parse(record).map(|entry: Entry| entry.kind)
+    }
 
     #[test]
     fn a_damaged_record_is_refused_not_misread() {
         // Claims to be longer than the buffer, then too short for its fields.
         assert!(Records(&[200, 0, 0, 0, 1, 2]).next().is_none());
         assert!(parse(&[0; 12]).is_none());
+    }
+
+    #[test]
+    fn a_folder_only_in_the_cloud_is_told_apart() {
+        assert_eq!(
+            kind(&record(TYPE_FOLDER, SF_DATALESS)),
+            Some(Kind::CloudFolder)
+        );
+        assert_eq!(kind(&record(TYPE_FOLDER, 0)), Some(Kind::Folder));
+    }
+
+    #[test]
+    fn a_file_is_read_past_its_flags() {
+        let file = Some(Kind::File {
+            size: 4096,
+            links: 1,
+            id: 42,
+            modified: 1_700_000_000,
+        });
+        assert_eq!(kind(&record(TYPE_FILE, SF_DATALESS)), file);
+        assert_eq!(kind(&record(TYPE_FILE, 0)), file);
     }
 }

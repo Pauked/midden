@@ -13,7 +13,8 @@ use tracing::{debug, info, warn};
 
 use self::actions::Action;
 pub use self::outside::Mac;
-use crate::disk::Drive;
+use crate::cache::Cache;
+use crate::disk::{Disk, Drive};
 use crate::goto::GoTo;
 use crate::help::Topic;
 use crate::keys::Command;
@@ -101,6 +102,15 @@ impl App {
     /// Goes to a folder: straight there if it is in the scan on show, and with a
     /// new scan if not.
     pub fn open(&mut self, path: &Path) {
+        self.open_by(path, Session::open);
+    }
+
+    /// Goes to a folder with a new scan, even if there is a saved one.
+    pub fn open_afresh(&mut self, path: &Path) {
+        self.open_by(path, Session::scan);
+    }
+
+    fn open_by(&mut self, path: &Path, start: fn(PathBuf, Cache, &'static dyn Disk) -> Session) {
         info!(path = %path.display(), "opening");
         let folder = match self.mac.disk.find(path) {
             Ok(folder) => folder,
@@ -112,7 +122,7 @@ impl App {
             self.screen = Screen::Map;
             self.problem = None;
         } else {
-            self.show(Session::open(folder, self.mac.scans.clone(), self.mac.disk));
+            self.show(start(folder, self.mac.scans.clone(), self.mac.disk));
         }
     }
 

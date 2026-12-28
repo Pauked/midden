@@ -195,6 +195,10 @@ impl Collector<'_> {
                         self.to_do.push(Job { path, folder });
                     }
                 }
+                // Only its name is on this disk, so it is shown empty.
+                Kind::CloudFolder => {
+                    tree.add_folder(job.folder, entry.name);
+                }
                 Kind::File {
                     size,
                     links,

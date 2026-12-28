@@ -37,11 +37,15 @@ fn disk() -> Result<Disk, Box<dyn Error>> {
 }
 
 fn open(disk: &Disk) -> Harness<'static, App> {
+    open_with(disk, App::open)
+}
+
+fn open_with(disk: &Disk, open: fn(&mut App, &Path)) -> Harness<'static, App> {
     let mut app = App::new(Mac {
         scans: Cache::new(disk.scans.clone()),
         ..Mac::inert("/Users/sam")
     });
-    app.open(&disk.root);
+    open(&mut app, &disk.root);
     let mut harness = Harness::builder()
         .with_size(vec2(900.0, 700.0))
         .with_step_dt(0.02)
@@ -181,6 +185,19 @@ fn a_damaged_saved_scan_is_scanned_again() -> TestResult {
         harness.state().folder().as_deref(),
         Some(Path::new(&disk.root))
     );
+    Ok(())
+}
+
+#[test]
+fn opening_afresh_scans_again_even_with_a_saved_scan() -> TestResult {
+    let disk = disk()?;
+    drop(open(&disk));
+    fs::create_dir(disk.root.join("music"))?;
+    fs::write(disk.root.join("music/song"), vec![1; 500_000])?;
+    assert!(!has_row(&open(&disk), "music"));
+    assert!(has_row(&open_with(&disk, App::open_afresh), "music"));
+    // What it found is saved in place of the old scan.
+    assert!(has_row(&open(&disk), "music"));
     Ok(())
 }
 

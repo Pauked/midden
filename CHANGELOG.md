@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.22
+
+### Added
+
+- `--fresh`, given with a folder on the command line, scans it again even if there is a saved scan, and saves the new one in its place. Handy for timing a scan
+
+### Fixed
+
+- A scan no longer waits on Dropbox, OneDrive, iCloud Drive and the like. A folder that is only in the cloud is shown empty, as nothing in it is on this Mac, and is left unopened, so the scan doesn't have its contents fetched. Until now a whole-drive scan could seem to stall for minutes while they were. Sizes are as before: what is on this Mac
+
 ## 0.0.21
 
 ### Fixed

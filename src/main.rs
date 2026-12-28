@@ -17,6 +17,10 @@ struct Args {
     /// The folder or disk to look at, instead of picking one in the window. It
     /// is only read. Nothing is moved to the Trash without asking.
     folder: Option<PathBuf>,
+    /// Scan the folder again, even if there is a saved scan of it. The new scan
+    /// is saved in its place.
+    #[arg(long, requires = "folder")]
+    fresh: bool,
     /// A settings file, needed only for the demo (see the README).
     #[arg(long)]
     config: Option<PathBuf>,
@@ -34,8 +38,10 @@ fn main() -> Result<()> {
         Environment::Demo => demo_mac()?,
     });
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "midden started");
-    if let Some(folder) = &args.folder {
-        app.open(folder);
+    match &args.folder {
+        Some(folder) if args.fresh => app.open_afresh(folder),
+        Some(folder) => app.open(folder),
+        None => {}
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

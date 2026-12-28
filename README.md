@@ -79,7 +79,11 @@ that belongs to macOS, or anything that has changed since the scan.
 
 Sizes are the space used on disk. A file with several hard links is counted
 once, links are not followed, and other disks mounted inside the folder are
-left out. Copies that share space on APFS are each counted in full.
+left out. Copies that share space on APFS are each counted in full. A folder
+that is only in the cloud, in Dropbox, iCloud Drive and the like, is shown empty,
+as nothing in it is on this Mac: midden doesn't open it, so nothing is fetched.
+Files you have downloaded count in full, and those left in the cloud count as
+nothing.
 
 During a scan of a whole drive, the bottom line says how many of its files and
 folders have been read, out of about how many macOS says there are, and about how
@@ -103,6 +107,11 @@ The latest scan of each of the last ten folders is kept in
 `~/Library/Caches/midden`, to show again without waiting, with what had changed
 since the one before. These files hold the
 names of your files, so only you can read them. They can be deleted at any time.
+To scan a folder again from the command line without opening its saved scan:
+
+```sh
+/Applications/midden.app/Contents/MacOS/midden --fresh /
+```
 
 If something looks wrong, **Help > Show Log in Finder** finds
 `~/Library/Logs/midden/midden.log`: what midden opened, scanned and saved, how
