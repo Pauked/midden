@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Receiver};
 
 use crate::app::App;
 use crate::keys::{self, Command};
+use crate::words;
 use eframe::egui::Context;
 use muda::accelerator::Accelerator;
 use muda::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
@@ -19,6 +20,7 @@ const FILE: &[Entry] = &[
     Some(("Open…", Command::ShowDrives)),
     Some(("Choose Folder…", Command::ChooseFolder)),
     Some(("Go to Folder…", Command::GoToFolder)),
+    Some(("Find…", Command::Find)),
     None,
     Some(("Open File", Command::OpenFile)),
     Some(("Open File With…", Command::OpenFileWith)),
@@ -41,6 +43,7 @@ const GO: &[Entry] = &[
 ];
 const LIST: (&str, Command) = ("Show or Hide List", Command::ToggleList);
 const BIGGEST: (&str, Command) = ("List Biggest Files or Folder", Command::ToggleBiggest);
+const ONLY_FOUND: (&str, Command) = ("Show Only What Is Found, or Everything", Command::OnlyFound);
 const WHOLE_DISK: (&str, Command) = ("Show or Hide Free Space", Command::ToggleWholeDisk);
 const COLOURS: (&str, Command) = ("Change Colours", Command::NextColours);
 const SETTINGS: (&str, Command) = ("Settings…", Command::Settings);
@@ -92,6 +95,7 @@ impl Menus {
             &[
                 Some(LIST),
                 Some(BIGGEST),
+                Some(ONLY_FOUND),
                 Some(WHOLE_DISK),
                 Some(COLOURS),
                 None,
@@ -159,7 +163,7 @@ fn fill(
 ) -> muda::Result<()> {
     for entry in entries {
         if let Some((label, command)) = *entry {
-            let item = MenuItem::new(label, true, accelerator(command));
+            let item = MenuItem::new(words::localised(label), true, accelerator(command));
             menu.append(&item)?;
             items.push((item, command));
         } else {
@@ -175,7 +179,9 @@ fn accelerator(command: Command) -> Option<Accelerator> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BIGGEST, COLOURS, FILE, GO, LIST, SETTINGS, SHORTCUTS, WHOLE_DISK, accelerator};
+    use super::{
+        BIGGEST, COLOURS, FILE, GO, LIST, ONLY_FOUND, SETTINGS, SHORTCUTS, WHOLE_DISK, accelerator,
+    };
     use crate::keys::Command;
 
     #[test]
@@ -183,6 +189,7 @@ mod tests {
         let entries = FILE.iter().chain(GO).flatten().chain([
             &LIST,
             &BIGGEST,
+            &ONLY_FOUND,
             &WHOLE_DISK,
             &COLOURS,
             &SETTINGS,

@@ -71,7 +71,8 @@ const SIZES: [(u64, &str, Color32); 7] = [
 struct Kind {
     name: &'static str,
     colour: Color32,
-    /// The ends of file names, in lower case.
+    /// The ends of file names, in lower case and in order, to be quick to look
+    /// through.
     endings: &'static [&'static str],
 }
 
@@ -88,8 +89,8 @@ const KINDS: [Kind; 6] = [
         name: "Pictures",
         colour: rgb(140, 230, 150),
         endings: &[
-            "arw", "cr2", "cr3", "dng", "gif", "heic", "jpeg", "jpg", "nef", "png", "psd", "raf",
-            "svg", "tif", "tiff", "webp",
+            "arw", "bmp", "cr2", "cr3", "dng", "gif", "heic", "ico", "jpeg", "jpg", "nef", "png",
+            "psd", "raf", "svg", "tif", "tiff", "webp",
         ],
     },
     Kind {
@@ -136,8 +137,99 @@ const KINDS: [Kind; 6] = [
         name: "Code and build files",
         colour: rgb(200, 170, 255),
         endings: &[
-            "a", "bin", "c", "class", "d", "dll", "dylib", "exe", "h", "jar", "js", "map", "node",
-            "o", "pack", "pdb", "py", "rcgu", "rlib", "rmeta", "rs", "so", "swift", "wasm",
+            "a",
+            "asm",
+            "bat",
+            "bdsproj",
+            "bin",
+            "bpg",
+            "bpi",
+            "bpk",
+            "bpl",
+            "c",
+            "cc",
+            "class",
+            "cmd",
+            "cpp",
+            "cs",
+            "csproj",
+            "css",
+            "cxx",
+            "d",
+            "dart",
+            "dcp",
+            "dcr",
+            "dcu",
+            "dcuil",
+            "dfm",
+            "dll",
+            "dof",
+            "dpk",
+            "dpr",
+            "dproj",
+            "dylib",
+            "ex",
+            "exe",
+            "exs",
+            "fmx",
+            "fs",
+            "go",
+            "groupproj",
+            "h",
+            "hpp",
+            "hs",
+            "hxx",
+            "inc",
+            "jar",
+            "java",
+            "js",
+            "jsx",
+            "kt",
+            "less",
+            "lfm",
+            "lib",
+            "lpi",
+            "lpr",
+            "lrs",
+            "lua",
+            "m",
+            "map",
+            "mm",
+            "node",
+            "o",
+            "obj",
+            "pack",
+            "pas",
+            "pdb",
+            "php",
+            "pl",
+            "pp",
+            "ps1",
+            "py",
+            "pyc",
+            "rb",
+            "rc",
+            "rcgu",
+            "res",
+            "rlib",
+            "rmeta",
+            "rs",
+            "s",
+            "sass",
+            "scala",
+            "scss",
+            "sh",
+            "sln",
+            "so",
+            "sql",
+            "swift",
+            "tsx",
+            "vb",
+            "vue",
+            "wasm",
+            "xfm",
+            "zig",
+            "zsh",
         ],
     },
 ];
@@ -201,7 +293,7 @@ fn kind(name: &str) -> (&'static str, Color32) {
         .map(|(_, ending)| ending.to_lowercase());
     let found = ending.and_then(|ending| {
         let mut kinds = KINDS.iter();
-        kinds.find(|kind| kind.endings.contains(&ending.as_str()))
+        kinds.find(|kind| kind.endings.binary_search(&ending.as_str()).is_ok())
     });
     found.map_or(OTHER, |kind| (kind.name, kind.colour))
 }
@@ -216,6 +308,16 @@ mod tests {
         assert_eq!(kind("Holiday.MOV").0, "Video");
         assert_eq!(kind("archive.tar.gz").0, "Archives and disk images");
         assert_eq!(kind("libserde-1a2b.rlib").0, "Code and build files");
+        for name in [
+            "Main.PAS",
+            "Main.dfm",
+            "Main.dcu",
+            "main.go",
+            "Main.java",
+            "site.css",
+        ] {
+            assert_eq!(kind(name).0, "Code and build files", "{name}");
+        }
         assert_eq!(kind("mp4").0, "Other");
         assert_eq!(kind("notes.").0, "Other");
     }
@@ -234,6 +336,13 @@ mod tests {
             of_several(&tree, build.node(), 1, ColourBy::Level),
             level(1)
         );
+    }
+
+    #[test]
+    fn endings_are_in_order() {
+        for kind in KINDS {
+            assert!(kind.endings.is_sorted(), "{}", kind.name);
+        }
     }
 
     #[test]

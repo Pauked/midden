@@ -169,7 +169,7 @@ impl GoTo {
         let names = query::matching(self.lister.names(&query.folder), &query.part);
         found.extend(names.into_iter().map(|name| query.folder.join(name)));
         if let (None, Some(scan)) = (&query.path, known.scan) {
-            let tree = scan.lock();
+            let tree = scan.read();
             let folders = query::matching_in_scan(&tree, &query.part, MOST_SUGGESTIONS);
             // Room for these even if a lot was found elsewhere.
             found.truncate(MOST_SUGGESTIONS / 2);

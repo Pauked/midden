@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.16
+
+### Added
+
+- **Find** (`Command-F`): files and folders by name, by ending such as `.mkv .mp4`, or with wildcards such as `film*.mkv`, in the folder on show and everything below it. It says how many there are and how much space they take up, lists the largest 1,000, and dims everything else on the map. It keeps up with typing on a disk of millions of files
+- midden remembers the last 20 searches that found something, under **Recent** beside the box, and `Up` goes back through them. They are only kept on this Mac, and can be cleared
+- **Name** and **Size** above the list sort it by either, and a second click turns the order round. It stays that way next time
+- **Only These** (`Shift-Command-F`) redraws the map with nothing but what was found, so you can see a disk as if it held only films
+
+### Changed
+
+- Coloured by kind, code now covers Delphi and Pascal, C++, C#, Go, Java, PHP, Ruby, SQL, CSS, shell scripts and more, and `.bmp` and `.ico` are pictures
+- Very full folders are drawn faster, as their sizes are looked up once
+- The bar about a saved scan turns blue, with a spinner, while it is being refreshed, so that you can see at a glance that something is happening
+- The Trash is called the Bin on a Mac that calls it that, as in British English
+
 ## 0.0.15
 
 ### Added

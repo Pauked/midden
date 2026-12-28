@@ -12,6 +12,7 @@
 //!
 //! Everything is in whole pixels, so neighbours meet exactly.
 
+use crate::find::Found;
 use crate::tree::{NodeId, Tree};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,9 +109,33 @@ pub struct Block {
 /// the blocks inside it, so drawing them in order is right.
 #[must_use]
 pub fn classic(tree: &Tree, folder: NodeId, area: Rect, style: &Style) -> Vec<Block> {
+    lay_out(tree, folder, area, style, None)
+}
+
+/// The same with only what was found, and the folders it is in, each as big as
+/// what was found in it.
+#[must_use]
+pub fn only_found(
+    tree: &Tree,
+    folder: NodeId,
+    area: Rect,
+    style: &Style,
+    found: &Found,
+) -> Vec<Block> {
+    lay_out(tree, folder, area, style, Some(found))
+}
+
+fn lay_out(
+    tree: &Tree,
+    folder: NodeId,
+    area: Rect,
+    style: &Style,
+    only: Option<&Found>,
+) -> Vec<Block> {
     let mut layout = Classic {
         tree,
         style,
+        only,
         blocks: Vec::new(),
     };
     layout.contents(folder, area, tree.depth(folder));
@@ -153,40 +178,53 @@ pub fn block_at(blocks: &[Block], x: i32, y: i32) -> Option<&Block> {
 struct Classic<'a> {
     tree: &'a Tree,
     style: &'a Style,
+    only: Option<&'a Found>,
     blocks: Vec<Block>,
 }
 
 impl Classic<'_> {
+    fn size(&self, item: NodeId) -> u64 {
+        match self.only {
+            Some(found) => found.size(self.tree, item),
+            None => self.tree.size(item),
+        }
+    }
+
     fn contents(&mut self, folder: NodeId, area: Rect, depth: usize) {
-        let mut items: Vec<NodeId> = self
-            .tree
-            .children(folder)
-            .iter()
-            .copied()
-            .filter(|&item| self.tree.size(item) > 0)
-            .collect();
-        // Only costs anything during a scan: a finished tree is sorted already.
-        items.sort_by(|&a, &b| self.tree.largest_first(a, b));
+        let items = self.tree.children(folder).iter();
+        let sized = items.map(|&node| Item {
+            node,
+            size: self.size(node),
+        });
+        let mut items: Vec<Item> = sized.filter(|item| item.size > 0).collect();
+        // Only costs anything during a scan, or with only some of it on show: a
+        // finished tree is sorted already.
+        if !items.is_sorted_by(|a, b| a.size >= b.size) {
+            items.sort_by(|a, b| {
+                let by_size = b.size.cmp(&a.size);
+                by_size.then_with(|| self.tree.largest_first(a.node, b.node))
+            });
+        }
         self.fill(&items, area, depth);
     }
 
-    fn fill(&mut self, items: &[NodeId], area: Rect, depth: usize) {
-        let Some(&largest) = items.first().filter(|_| !area.is_empty()) else {
+    fn fill(&mut self, items: &[Item], area: Rect, depth: usize) {
+        let Some(largest) = items.first().filter(|_| !area.is_empty()) else {
             return;
         };
         if area.w <= self.style.min_width || area.h <= self.style.min_height {
             self.blocks.push(Block {
                 rect: area,
                 depth,
-                content: Content::TooSmall(largest),
+                content: Content::TooSmall(largest.node),
             });
             return;
         }
         if let [item] = *items {
-            self.item(item, area, depth);
+            self.item(item.node, area, depth);
             return;
         }
-        let (first, second) = self.deal(items);
+        let (first, second) = deal(items);
         let (first_area, second_area) = area.cut(first.size, second.size);
         self.fill(&first.items, first_area, depth);
         self.fill(&second.items, second_area, depth);
@@ -207,27 +245,35 @@ impl Classic<'_> {
             self.contents(item, rect.inside(self.style), depth + 1);
         }
     }
+}
 
-    /// Deals items into two groups of about the same size. This only balances
-    /// well because the items are sorted, largest first.
-    fn deal(&self, items: &[NodeId]) -> (Group, Group) {
-        let (mut first, mut second) = (Group::default(), Group::default());
-        for &item in items {
-            let smaller = if first.size <= second.size {
-                &mut first
-            } else {
-                &mut second
-            };
-            smaller.items.push(item);
-            smaller.size += self.tree.size(item);
-        }
-        (first, second)
+/// Deals items into two groups of about the same size. This only balances well
+/// because the items are sorted, largest first.
+fn deal(items: &[Item]) -> (Group, Group) {
+    let (mut first, mut second) = (Group::default(), Group::default());
+    for &item in items {
+        let smaller = if first.size <= second.size {
+            &mut first
+        } else {
+            &mut second
+        };
+        smaller.items.push(item);
+        smaller.size += item.size;
     }
+    (first, second)
+}
+
+/// Something to lay out. Its size is kept beside it, as looking that up over and
+/// over is slow in a very full folder.
+#[derive(Clone, Copy)]
+struct Item {
+    node: NodeId,
+    size: u64,
 }
 
 #[derive(Default)]
 struct Group {
-    items: Vec<NodeId>,
+    items: Vec<Item>,
     size: u64,
 }
 

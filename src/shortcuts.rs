@@ -3,6 +3,7 @@
 use eframe::egui::{Grid, Id, Modal, ScrollArea, Ui};
 
 use crate::keys::{self, Group};
+use crate::words;
 
 /// Narrower than this, everything is in one column.
 const ROOM_FOR_TWO: f32 = 900.0;
@@ -47,7 +48,7 @@ fn table(ui: &mut Ui, group: Group) {
         .show(ui, |ui| {
             for (keys, does) in keys::help(group) {
                 ui.label(keys);
-                ui.weak(does);
+                ui.weak(words::localised(does));
                 ui.end_row();
             }
         });

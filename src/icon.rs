@@ -9,6 +9,7 @@ use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, pos2};
 pub enum Icon {
     Folder,
     IntoFolder,
+    Lens,
     ZoomIn,
     ZoomOut,
     ZoomFull,
@@ -39,6 +40,7 @@ impl Icon {
                 pen.lines(&[(5.0, 9.0), (10.5, 9.0)]);
                 pen.lines(&[(8.5, 7.0), (10.5, 9.0), (8.5, 11.0)]);
             }
+            Self::Lens => pen.lens(),
             Self::ZoomIn => {
                 pen.lens();
                 pen.lines(&[(4.5, 7.0), (9.5, 7.0)]);

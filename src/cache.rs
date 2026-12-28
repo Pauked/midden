@@ -73,7 +73,7 @@ impl Cache {
         time: SystemTime,
     ) -> io::Result<()> {
         let (root, bytes) = {
-            let tree = tree.lock();
+            let tree = tree.read();
             (tree.path(tree.root()), encode(&tree, unreadable, space)?)
         };
         let (Some(folder), Some(file)) = (&self.0, self.file(&root)) else {

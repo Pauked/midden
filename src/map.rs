@@ -4,6 +4,7 @@
 use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, StrokeKind, pos2, vec2};
 
 use crate::colour::{self, ColourBy};
+use crate::find::Found;
 use crate::layout::{self, Block, Content, RestKind};
 use crate::rest;
 use crate::selection::Selection;
@@ -15,6 +16,49 @@ const NOT_FOUND: Color32 = Color32::from_rgb(112, 100, 92);
 const FONT: FontId = FontId::proportional(10.0);
 /// A file block at least this big, in points, shows its size under its name.
 const ROOM_FOR_SIZE: (f32, f32) = (48.0, 36.0);
+
+/// What a search makes of the map.
+#[derive(Clone, Copy)]
+pub enum Emphasis<'a> {
+    /// There is none.
+    Everything,
+    /// What is found stands out from the rest.
+    Among(&'a Found),
+    /// Nothing else is on the map.
+    Only(&'a Found),
+}
+
+/// How much of a block's colour goes: with nothing found in it, and with
+/// something.
+const FADED: f32 = 0.82;
+const HALF_FADED: f32 = 0.55;
+const BEHIND: Color32 = Color32::from_rgb(34, 34, 38);
+
+impl Emphasis<'_> {
+    fn fading(self, tree: &Tree, content: Content) -> f32 {
+        let Self::Among(found) = self else {
+            return 0.0;
+        };
+        let holds = |node| found.count_in(node) > 0;
+        match content {
+            Content::File(node) | Content::Folder(node) if found.has(node) => 0.0,
+            Content::TooSmall(largest) if found.has(largest) => 0.0,
+            Content::Folder(node) if holds(node) => HALF_FADED,
+            // It may be any of them, as only the largest is known.
+            Content::TooSmall(largest) if tree.parent(largest).is_some_and(holds) => HALF_FADED,
+            _ => FADED,
+        }
+    }
+
+    /// What several items too small to show get their colour from.
+    fn largest(self, tree: &Tree, largest: NodeId, by: ColourBy) -> NodeId {
+        match self {
+            // The largest of all may not be on the map.
+            Self::Only(found) if by != ColourBy::Level => found.largest_file(tree, largest),
+            _ => largest,
+        }
+    }
+}
 
 /// Places blocks, which are in whole pixels, on the screen, which is in points.
 pub struct Screen {
@@ -58,6 +102,7 @@ pub fn paint(
     blocks: &[Block],
     selection: &Selection,
     by: ColourBy,
+    emphasis: Emphasis<'_>,
 ) {
     let line = screen.pixels_per_point.round().max(1.0) / screen.pixels_per_point;
     for block in blocks {
@@ -66,12 +111,19 @@ pub fn paint(
             Content::Rest(rest) if rest.kind == RestKind::Free => (FREE, Color32::WHITE),
             Content::Rest(_) => (NOT_FOUND, Color32::WHITE),
             Content::TooSmall(largest) => (
-                colour::of_several(tree, largest, block.depth, by),
+                colour::of_several(tree, emphasis.largest(tree, largest, by), block.depth, by),
                 Color32::BLACK,
             ),
             Content::File(node) | Content::Folder(node) => {
                 (colour::of(tree, node, block.depth, by), Color32::BLACK)
             }
+        };
+        let fading = emphasis.fading(tree, block.content);
+        let colour = colour.lerp_to_gamma(BEHIND, fading);
+        let text = match fading {
+            0.0 => text,
+            HALF_FADED => Color32::WHITE,
+            _ => Color32::GRAY,
         };
         let is_selected = node.is_some_and(|node| selection.contains(node));
         let rect = screen.rect(block.rect);
@@ -82,8 +134,8 @@ pub fn paint(
             Color32::BLACK,
         );
         if is_selected {
-            if selection.is_several() {
-                // Or neighbours would look like one block.
+            if selection.is_several() || matches!(emphasis, Emphasis::Among(_)) {
+                // Or it would look like its neighbours.
                 let inside = Rect::from_min_max(rect.min + vec2(line, line), rect.max);
                 painter.rect_stroke(inside, 0.0, (line, Color32::GRAY), StrokeKind::Inside);
             }
@@ -98,7 +150,7 @@ pub fn paint(
         painter.rect_filled(
             Rect::from_min_max(inside.min, inside.max - vec2(line, line)),
             0.0,
-            colour.lerp_to_gamma(Color32::WHITE, 0.6),
+            colour.lerp_to_gamma(Color32::WHITE, 0.6 * (1.0 - fading)),
         );
         painter.rect_filled(inside.shrink(line), 0.0, colour);
         paint_label(painter, rect, tree, block, text);

@@ -4,6 +4,7 @@ use crate::disk::Space;
 use crate::layout::{Rest, RestKind};
 use crate::size;
 use crate::tree::Tree;
+use crate::words;
 
 /// The parts of a drive that its files don't account for.
 #[must_use]
@@ -39,13 +40,14 @@ pub fn not_found(tree: &Tree, space: Space, trashed: u64) -> u64 {
 
 /// What to call a part of the disk that is not a file.
 #[must_use]
-pub fn name(kind: RestKind) -> &'static str {
-    match kind {
+pub fn name(kind: RestKind) -> String {
+    let name = match kind {
         RestKind::Free => "Free space",
         RestKind::ToScan => "Still to scan",
         RestKind::NotInScan => "Not in this scan",
         RestKind::Trashed => "Moved to the Trash",
-    }
+    };
+    words::localised(name)
 }
 
 #[must_use]
@@ -57,5 +59,6 @@ pub fn explain(rest: Rest) -> String {
             ": snapshots, other volumes on the same disk, and what midden may not read"
         }
     };
+    let about = words::localised(about);
     format!("{}  ·  {}{about}", name(rest.kind), size::format(rest.size))
 }

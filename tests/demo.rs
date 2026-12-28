@@ -7,10 +7,11 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use eframe::egui::{Event, Key, Modifiers, accesskit::Toggled, pos2, vec2};
+use eframe::egui::{Color32, Event, Key, Modifiers, Shape, accesskit::Toggled, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use midden::app::App;
+use midden::banner;
 use midden::cache::Cache;
 use midden::config::{Config, Environment};
 use midden::demo::{self, DemoDisk};
@@ -39,6 +40,13 @@ fn wait(harness: &mut Harness<'_, App>) {
     harness.run_steps(3);
 }
 
+/// Whether anything on screen is filled with this colour.
+fn has_colour(harness: &Harness<'_, App>, colour: Color32) -> bool {
+    let shapes = &harness.output().shapes;
+    let is_filled = |shape: &Shape| matches!(shape, Shape::Rect(rect) if rect.fill == colour);
+    shapes.iter().any(|clipped| is_filled(&clipped.shape))
+}
+
 fn scan(root: &str) -> Result<Tree, Box<dyn Error>> {
     let tree = SharedTree::new(Tree::new(root));
     DemoDisk.scan(Path::new(root), &tree)?;
@@ -53,10 +61,17 @@ fn opens_a_saved_scan_and_refreshes_it_on_the_demo_date() -> TestResult {
     harness.state_mut().open(Path::new("/"));
     wait(&mut harness);
     assert_eq!(harness.state().title(), "Macintosh HD – midden");
-    let banner = "Showing a saved scan from 31 October, 09:05. Click to refresh.";
-    harness.get_by_label(banner).click();
-    harness.step();
+    let text = "Showing a saved scan from 31 October, 09:05. Click to refresh.";
+    assert!(has_colour(&harness, banner::OLD));
+    harness.get_by_label(text).click();
+    harness.run_steps(3);
+    // It changes colour until the new scan is there.
+    let refreshing = "Refreshing… Still showing the scan from 31 October, 09:05";
+    assert!(harness.query_by_label(refreshing).is_some());
+    assert!(has_colour(&harness, banner::REFRESHING));
+    assert!(!has_colour(&harness, banner::OLD));
     wait(&mut harness);
+    assert!(!has_colour(&harness, banner::REFRESHING));
     assert!(
         harness
             .query_by_label_contains("Click to refresh")

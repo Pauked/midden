@@ -17,7 +17,7 @@ const PADDING: f32 = 7.0;
 const GAP: f32 = 5.0;
 const HEIGHT: f32 = 24.0;
 /// How wide the window must be for the buttons to have words as well.
-const ROOM_FOR_WORDS: f32 = 940.0;
+const ROOM_FOR_WORDS: f32 = 1010.0;
 
 pub fn draw(
     ui: &mut Ui,
@@ -25,6 +25,7 @@ pub fn draw(
     view: &mut View,
     settings: &mut Settings,
     has_free_space: bool,
+    is_finding: bool,
 ) -> Option<Wish> {
     let mut wish = None;
     let has_words = ui.available_width() >= ROOM_FOR_WORDS;
@@ -52,6 +53,10 @@ pub fn draw(
             .clicked()
         {
             wish = Some(Wish::GoToFolder);
+        }
+        let find = button(Icon::Lens, "Find", Command::Find).on(is_finding);
+        if ui.add(find).clicked() {
+            wish = Some(Wish::Find);
         }
         ui.separator();
 
@@ -116,7 +121,7 @@ pub fn draw(
 }
 
 /// Why that button does nothing.
-const NO_FREE_SPACE: &str = "Only shown at the top of a whole drive";
+const NO_FREE_SPACE: &str = "Only shown at the top of a whole drive, with everything on the map";
 
 struct Button {
     icon: Icon,

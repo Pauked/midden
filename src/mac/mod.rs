@@ -5,6 +5,7 @@ pub mod apps;
 pub mod bulk;
 mod disk;
 mod finder;
+mod language;
 mod menu;
 mod protected;
 mod quick_look;
@@ -19,6 +20,7 @@ use crate::log;
 use crate::settings::Store;
 
 pub use disk::MacDisk;
+pub use language::{spellings, trash as name_of_trash};
 pub use menu::Menus;
 pub use protected::refusal;
 pub use window_place::remember_window_place;

@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering as Atomic};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// A file or folder in a [`Tree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -269,6 +269,20 @@ impl Tree {
         inside.find(|&node| Some(self.name(node)) == path.file_name())
     }
 
+    /// How many there have been, with any that have gone. Every
+    /// [`NodeId::index`] is below this.
+    #[must_use]
+    pub fn places(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// The node in one of its [`places`](Self::places).
+    #[must_use]
+    pub fn at(&self, index: usize) -> NodeId {
+        debug_assert!(index < self.nodes.len());
+        NodeId(index)
+    }
+
     /// Everything, in the order it was found: a folder before what is in it.
     pub fn nodes(&self) -> impl Iterator<Item = NodeId> {
         let all = (0..self.nodes.len()).map(NodeId);
@@ -308,7 +322,7 @@ impl Tree {
 /// A tree that one thread adds to while another shows it.
 #[derive(Debug)]
 pub struct SharedTree {
-    tree: Mutex<Tree>,
+    tree: RwLock<Tree>,
     is_stopped: AtomicBool,
 }
 
@@ -316,14 +330,20 @@ impl SharedTree {
     #[must_use]
     pub fn new(tree: Tree) -> Self {
         Self {
-            tree: Mutex::new(tree),
+            tree: RwLock::new(tree),
             is_stopped: AtomicBool::new(false),
         }
     }
 
-    /// Hold this only briefly: the other thread is kept waiting.
-    pub fn lock(&self) -> MutexGuard<'_, Tree> {
-        self.tree.lock().unwrap_or_else(PoisonError::into_inner)
+    /// To change it. Hold this only briefly: everything else is kept waiting.
+    pub fn lock(&self) -> RwLockWriteGuard<'_, Tree> {
+        self.tree.write().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// To look at it, which several threads can do at once. A scan is kept
+    /// waiting, so hold this only briefly during one.
+    pub fn read(&self) -> RwLockReadGuard<'_, Tree> {
+        self.tree.read().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Tells the thread that is adding to it that nobody is watching any more.

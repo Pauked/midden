@@ -3,6 +3,7 @@
 mod about;
 pub mod app;
 pub mod app_icon;
+pub mod banner;
 pub mod biggest;
 pub mod cache;
 mod colour;
@@ -11,7 +12,9 @@ pub mod date;
 pub mod demo;
 mod details;
 pub mod disk;
+pub mod find;
 mod goto;
+pub mod history;
 mod icon;
 mod item_menu;
 pub mod keys;
@@ -26,11 +29,13 @@ mod path_bar;
 pub mod query;
 mod rest;
 pub mod scan;
+mod search;
 pub mod selection;
 pub mod session;
 pub mod settings;
 mod shortcuts;
 pub mod size;
+pub mod sort;
 mod start;
 mod swipe;
 mod toolbar;
@@ -38,6 +43,7 @@ mod trash;
 pub mod tree;
 pub mod view;
 mod window;
+pub mod words;
 
 /// The system this is built for. Everything else asks for it by this name, so
 /// that another could take its place.

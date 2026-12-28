@@ -6,6 +6,7 @@ use eframe::egui::{Id, Modal, Ui};
 
 use crate::size;
 use crate::tree::{NodeId, Tree};
+use crate::words;
 
 const MOST_NAMED: usize = 5;
 
@@ -34,7 +35,7 @@ impl Question {
         }
         Self {
             paths: nodes.iter().map(|&node| tree.path(node)).collect(),
-            title: format!("Move {} to the Trash?", name_them(tree, nodes)),
+            title: format!("Move {} to the {}?", name_them(tree, nodes), words::trash()),
             lines: name_largest(tree, nodes),
             holds,
         }
@@ -51,11 +52,13 @@ impl Question {
             ui.add_space(6.0);
             ui.label(&self.holds);
             ui.add_space(6.0);
-            ui.weak("The space comes back when you empty the Trash.");
+            ui.weak(words::localised(
+                "The space comes back when you empty the Trash.",
+            ));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let cancel = ui.button("Cancel").clicked();
-                let agree = ui.button("Move to Trash").clicked();
+                let agree = ui.button(words::localised("Move to Trash")).clicked();
                 (cancel || agree).then_some(agree)
             })
             .inner

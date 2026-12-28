@@ -9,6 +9,7 @@ use crate::disk::Disk;
 use crate::system::apps;
 use crate::tree::{NodeId, Tree};
 use crate::window::Wish;
+use crate::words;
 
 pub fn show(
     response: &Response,
@@ -43,7 +44,7 @@ pub fn show(
             ui.close();
         }
         ui.separator();
-        if ui.button("Move to Trash…").clicked() {
+        if ui.button(words::localised("Move to Trash…")).clicked() {
             wish = Some(Wish::AskToTrash(vec![path]));
         }
         if wish.is_some() {
@@ -61,7 +62,7 @@ fn for_several(ui: &mut Ui, tree: &Tree, nodes: &[NodeId]) -> Option<Wish> {
         ui.close();
     }
     ui.separator();
-    let trash = ui.button(format!("Move {count} Items to Trash…"));
+    let trash = ui.button(format!("Move {count} Items to {}…", words::trash()));
     trash.clicked().then(|| {
         ui.close();
         Wish::AskToTrash(nodes.iter().map(|&node| tree.path(node)).collect())

@@ -8,6 +8,8 @@ use eframe::egui::ThemePreference;
 use serde::{Deserialize, Serialize};
 
 use crate::colour::ColourBy;
+use crate::history::History;
+use crate::sort::Sort;
 
 /// What the list is of.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,6 +20,9 @@ pub enum Listed {
     Folder,
     /// The largest files in it, at any depth.
     Biggest,
+    /// What was searched for in it, only for as long as the search.
+    #[serde(skip)]
+    Found,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +63,7 @@ pub struct Settings {
     pub appearance: Appearance,
     pub shows_list: bool,
     pub listed: Listed,
+    pub sort: Sort,
     /// Free space and the rest, beside the files on a drive.
     pub shows_whole_disk: bool,
     pub list_width: u16,
@@ -65,6 +71,8 @@ pub struct Settings {
     /// About what the pointer rests on.
     pub shows_details: bool,
     pub favourites: Vec<PathBuf>,
+    /// What was searched for before.
+    pub searches: History,
 }
 
 impl Default for Settings {
@@ -73,11 +81,13 @@ impl Default for Settings {
             appearance: Appearance::default(),
             shows_list: true,
             listed: Listed::default(),
+            sort: Sort::LargestFirst,
             shows_whole_disk: true,
             list_width: 260,
             colour_by: ColourBy::default(),
             shows_details: true,
             favourites: Vec::new(),
+            searches: History::default(),
         }
     }
 }

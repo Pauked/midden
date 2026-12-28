@@ -4,8 +4,9 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Ui, Vec2};
+use eframe::egui::{self, Sense, Ui, Vec2};
 
+use crate::banner::Banner;
 use crate::colour::{self, ColourBy};
 use crate::details;
 use crate::disk::{Disk, Space};
@@ -13,12 +14,14 @@ use crate::item_menu;
 use crate::keys::Command;
 use crate::layout::{self, Block, Content, Rect, Rest, Style};
 use crate::list::{self, Click, List, Pointer};
-use crate::map::{self, Screen};
+use crate::map::{self, Emphasis, Screen};
 use crate::neighbour::{self, Direction};
 use crate::path_bar;
 use crate::rest;
+use crate::search::Search;
 use crate::settings::{Listed, Settings};
 use crate::size;
+use crate::sort::Sort;
 use crate::toolbar;
 use crate::tree::{NodeId, Tree};
 use crate::view::View;
@@ -26,13 +29,13 @@ use crate::view::View;
 /// Seconds between redrawings of the map and list during a scan. Things move as
 /// sizes change, so more often is harder to follow.
 pub const REDRAW_EVERY: f64 = 1.0;
-const BANNER: Color32 = Color32::from_rgb(255, 191, 71);
 
 /// What the buttons ask for that the window can't do itself.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Wish {
     OpenAnother,
     GoToFolder,
+    Find,
     About,
     Refresh,
     Settings,
@@ -60,7 +63,7 @@ pub struct News {
     pub name: String,
     pub scanned: String,
     /// Shown across the window. Clicking it refreshes.
-    pub banner: Option<String>,
+    pub banner: Option<Banner>,
     /// What is going on, at the bottom.
     pub progress: Option<String>,
     pub problem: Option<String>,
@@ -72,6 +75,9 @@ pub struct Window {
     unreadable: usize,
     laid_out: Option<LaidOut>,
     list: List,
+    pub search: Search,
+    /// The version of the search that the selection goes with.
+    searched: u64,
     hovered: Option<NodeId>,
     hovered_rest: Option<Rest>,
     /// Whether the selection was last moved with the keyboard, so that the
@@ -84,6 +90,8 @@ pub struct Window {
 struct LaidOut {
     folder: NodeId,
     shows_rest: bool,
+    /// Of the search, if only what was found is shown.
+    version: Option<u64>,
     area: Rect,
     style: Style,
     blocks: Vec<Block>,
@@ -98,6 +106,8 @@ impl Window {
             unreadable: 0,
             laid_out: None,
             list: List::default(),
+            search: Search::default(),
+            searched: 0,
             hovered: None,
             hovered_rest: None,
             is_by_keys: false,
@@ -106,10 +116,11 @@ impl Window {
 
     /// A window onto a newer scan of the same folder, in the same place.
     #[must_use]
-    pub fn moved_to(&self, old: &Tree, new: &Tree, unreadable: usize) -> Self {
+    pub fn moved_to(&mut self, old: &Tree, new: &Tree, unreadable: usize) -> Self {
         Self {
             view: self.view.moved_to(old, new),
             unreadable,
+            search: self.search.moved(),
             ..Self::new(new, false)
         }
     }
@@ -120,6 +131,29 @@ impl Window {
         self.unreadable = unreadable;
         self.laid_out = None;
         self.list.refresh();
+        self.search.look_again();
+    }
+
+    /// Lets go of what a new search leaves out, so that nothing can be done to it
+    /// out of sight.
+    fn let_go_of_unfound(&mut self) {
+        let version = self.search.version();
+        if std::mem::replace(&mut self.searched, version) == version {
+            return;
+        }
+        if let Some(found) = self.search.found() {
+            let selection = &self.view.selection;
+            self.view.selection =
+                selection.moved(|node| Some(node).filter(|&node| found.has(node)));
+        }
+    }
+
+    /// What the list is of just now.
+    fn listed(&self, settings: &Settings) -> Listed {
+        match self.search.is_listed() {
+            true => Listed::Found,
+            false => settings.listed,
+        }
     }
 
     #[must_use]
@@ -132,6 +166,7 @@ impl Window {
         self.view.leave_out_gone(tree);
         self.laid_out = None;
         self.list.refresh();
+        self.search.look_again();
         self.hovered = None;
     }
 
@@ -149,15 +184,16 @@ impl Window {
             self.is_by_keys = true;
             return true;
         }
+        let (listed, sort) = (self.listed(settings), settings.sort);
         match command {
             // It would add things that can't be seen.
             Command::AddNext | Command::AddPrevious if !settings.shows_list => {}
-            Command::SelectNext => self.step(ui, tree, settings.listed, 1),
-            Command::SelectPrevious => self.step(ui, tree, settings.listed, -1),
-            Command::AddNext => self.step_run(ui, tree, settings.listed, 1),
-            Command::AddPrevious => self.step_run(ui, tree, settings.listed, -1),
+            Command::SelectNext => self.step(ui, tree, (listed, sort), 1),
+            Command::SelectPrevious => self.step(ui, tree, (listed, sort), -1),
+            Command::AddNext => self.step_run(ui, tree, (listed, sort), 1),
+            Command::AddPrevious => self.step_run(ui, tree, (listed, sort), -1),
             Command::OpenSelected | Command::Right => {
-                if let Some(node) = list::marked(tree, &self.view, settings.listed) {
+                if let Some(node) = list::marked(tree, &self.view, listed) {
                     self.view.open(tree, node);
                 }
             }
@@ -166,7 +202,18 @@ impl Window {
             Command::Back if !self.view.back(tree) => return false,
             Command::Forward => self.view.forward(tree),
             Command::ToggleList => settings.shows_list = !settings.shows_list,
-            Command::ToggleBiggest => settings.toggle_biggest(),
+            Command::ToggleBiggest => {
+                if listed == Listed::Found {
+                    settings.listed = Listed::Folder;
+                }
+                self.search.list(false);
+                settings.toggle_biggest();
+            }
+            Command::Find => {
+                settings.shows_list = true;
+                self.search.open();
+            }
+            Command::OnlyFound => self.search.toggle_only(),
             Command::ToggleWholeDisk => {
                 settings.shows_whole_disk = !settings.shows_whole_disk;
             }
@@ -218,22 +265,31 @@ impl Window {
         }
     }
 
-    fn step(&mut self, ui: &Ui, tree: &Tree, listed: Listed, steps: isize) {
-        let next = self.after(ui, tree, listed, steps);
+    fn step(&mut self, ui: &Ui, tree: &Tree, order: (Listed, Sort), steps: isize) {
+        let next = self.after(ui, tree, order, steps);
         self.view.select(next);
     }
 
-    fn step_run(&mut self, ui: &Ui, tree: &Tree, listed: Listed, steps: isize) {
-        if let Some(next) = self.after(ui, tree, listed, steps) {
-            self.list.select_run(tree, &mut self.view, listed, next);
+    fn step_run(&mut self, ui: &Ui, tree: &Tree, order: (Listed, Sort), steps: isize) {
+        if let Some(next) = self.after(ui, tree, order, steps) {
+            self.list.select_run(tree, &mut self.view, order.0, next);
         }
     }
 
-    fn after(&mut self, ui: &Ui, tree: &Tree, listed: Listed, steps: isize) -> Option<NodeId> {
+    fn after(
+        &mut self,
+        ui: &Ui,
+        tree: &Tree,
+        order: (Listed, Sort),
+        steps: isize,
+    ) -> Option<NodeId> {
+        let (listed, sort) = order;
         let of = list::Of {
             view: &self.view,
             listed,
+            sort,
             is_scanning: self.is_scanning,
+            search: &self.search,
         };
         self.list.step(ui, tree, of, steps)
     }
@@ -248,28 +304,47 @@ impl Window {
         if ui.input(|input| input.pointer.delta() != Vec2::ZERO) {
             self.is_by_keys = false;
         }
-        let has_free_space = news.space.is_some() && self.is_at_top(tree);
+        let has_free_space =
+            news.space.is_some() && self.is_at_top(tree) && self.search.only().is_none();
         let mut wish = egui::Panel::top("buttons")
             .show(ui, |ui| {
-                toolbar::draw(ui, tree, &mut self.view, settings, has_free_space)
+                let is_finding = self.search.is_open();
+                toolbar::draw(
+                    ui,
+                    tree,
+                    &mut self.view,
+                    settings,
+                    has_free_space,
+                    is_finding,
+                )
             })
             .inner;
+        if wish == Some(Wish::Find) {
+            wish = None;
+            if !self.search.close() {
+                settings.shows_list = true;
+                self.search.open();
+            }
+        }
         let folder = self.view.folder();
         let path = egui::Panel::top("path").show(ui, |ui| path_bar::draw(ui, tree, folder, news));
         if let Some(folder) = path.inner.folder {
             self.view.show(tree, folder);
         }
         wish = wish.or(path.inner.wish);
-        if let Some(text) = &news.banner
-            && banner(ui, text)
+        if let Some(banner) = &news.banner
+            && banner.draw(ui)
         {
             wish = Some(Wish::Refresh);
         }
+        let folder = self.view.folder();
+        self.search.draw(ui, tree, folder, &mut settings.searches);
+        self.let_go_of_unfound();
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui, tree, news));
         legend(ui, settings.colour_by);
         let in_list = self.list(ui, tree, settings, news);
         let rests = match news.space {
-            Some(space) if settings.shows_whole_disk && self.is_at_top(tree) => {
+            Some(space) if settings.shows_whole_disk && has_free_space => {
                 rest::of_drive(tree, space, self.is_scanning, news.trashed)
             }
             _ => Vec::new(),
@@ -287,7 +362,7 @@ impl Window {
                 self.map(ui, tree, &look)
             });
         if let (Some(click), Some(node)) = (in_list.click, in_list.on) {
-            self.click_row(tree, settings.listed, click, node);
+            self.click_row(tree, self.listed(settings), click, node);
         }
         if in_list.double_clicked
             && let Some(node) = in_list.on
@@ -376,13 +451,33 @@ impl Window {
             .size_range(140.0..=600.0)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.selectable_value(&mut settings.listed, Listed::Folder, "This Folder");
-                    ui.selectable_value(&mut settings.listed, Listed::Biggest, "Biggest Files");
+                    let listed = self.listed(settings);
+                    let tab =
+                        |ui: &mut Ui, of, name| ui.selectable_label(listed == of, name).clicked();
+                    for (of, name) in [
+                        (Listed::Folder, "This Folder"),
+                        (Listed::Biggest, "Biggest Files"),
+                    ] {
+                        if tab(ui, of, name) {
+                            settings.listed = of;
+                            self.search.list(false);
+                        }
+                    }
+                    if self.search.found().is_some() && tab(ui, Listed::Found, "Found") {
+                        self.search.list(true);
+                    }
                 });
+                let before = settings.sort;
+                settings.sort.draw(ui);
+                if settings.sort != before {
+                    self.list.reveal_selected();
+                }
                 let of = list::Of {
                     view: &self.view,
-                    listed: settings.listed,
+                    listed: self.listed(settings),
+                    sort: settings.sort,
                     is_scanning: self.is_scanning,
+                    search: &self.search,
                 };
                 self.list.draw(ui, tree, of, settings, news)
             });
@@ -412,7 +507,12 @@ impl Window {
             .map_or(&[][..], |laid_out| &laid_out.blocks);
         let painter = ui.painter_at(rect);
         let (selection, by) = (&self.view.selection, look.settings.colour_by);
-        map::paint(&painter, &screen, tree, blocks, selection, by);
+        let emphasis = match (self.search.only(), self.search.found()) {
+            (Some(found), _) => Emphasis::Only(found),
+            (None, Some(found)) => Emphasis::Among(found),
+            (None, None) => Emphasis::Everything,
+        };
+        map::paint(&painter, &screen, tree, blocks, selection, by, emphasis);
         if let Some(node) = look.pointed {
             map::paint_outline(&painter, &screen, blocks, node);
         }
@@ -444,10 +544,13 @@ impl Window {
 
     fn lay_out(&mut self, tree: &Tree, area: Rect, style: Style, rests: &[Rest], time: f64) {
         let folder = self.view.folder();
+        let only = self.search.only();
+        let version = only.map(|_| self.search.version());
         let is_current = self.laid_out.as_ref().is_some_and(|laid_out| {
             let is_due = laid_out.blocks.is_empty() || time - laid_out.time >= REDRAW_EVERY;
             laid_out.folder == folder
                 && laid_out.shows_rest != rests.is_empty()
+                && laid_out.version == version
                 && laid_out.area == area
                 && laid_out.style == style
                 && !(self.is_scanning && is_due)
@@ -458,7 +561,11 @@ impl Window {
                 shows_rest: !rests.is_empty(),
                 area,
                 style,
-                blocks: layout::whole_disk(tree, folder, area, &style, rests),
+                blocks: match only {
+                    Some(found) => layout::only_found(tree, folder, area, &style, found),
+                    None => layout::whole_disk(tree, folder, area, &style, rests),
+                },
+                version,
                 time,
             });
         }
@@ -499,21 +606,6 @@ fn legend(ui: &mut Ui, by: ColourBy) {
             }
         });
     });
-}
-
-/// A strip across the window, all of it a button.
-fn banner(ui: &mut Ui, text: &str) -> bool {
-    egui::Panel::top("banner")
-        .frame(egui::Frame::NONE)
-        .show(ui, |ui| {
-            let text = RichText::new(text).color(Color32::BLACK);
-            let button = egui::Button::new(text)
-                .fill(BANNER)
-                .corner_radius(CornerRadius::ZERO)
-                .min_size(egui::vec2(ui.available_width(), 24.0));
-            ui.add(button).clicked()
-        })
-        .inner
 }
 
 /// How much a scan has found so far.

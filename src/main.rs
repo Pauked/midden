@@ -7,7 +7,8 @@ use eframe::egui;
 use midden::app::{App, Mac};
 use midden::config::{Config, Environment};
 use midden::demo;
-use midden::system::{Menus, remember_window_place, this_mac};
+use midden::system::{Menus, name_of_trash, remember_window_place, this_mac};
+use midden::words;
 
 /// See what is filling a disk, as one picture.
 #[derive(Parser)]
@@ -50,6 +51,9 @@ fn main() -> Result<()> {
         "midden",
         options,
         Box::new(|creation| {
+            if is_real {
+                words::call_the_trash(name_of_trash());
+            }
             let menus = Menus::new(&creation.egui_ctx)?;
             // The demo's is always the same, for its pictures.
             if is_real {

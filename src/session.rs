@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::Ui;
 
+use crate::banner::Banner;
 use crate::cache::{Cache, Saved};
 use crate::date;
 use crate::disk::{Disk, Space};
@@ -18,6 +19,7 @@ use crate::system::{self, MacDisk};
 use crate::trash::Question;
 use crate::tree::{NodeId, SharedTree, Tree};
 use crate::window::{self, News, Window, Wish};
+use crate::words;
 use tracing::{debug, info, warn};
 
 /// There can be thousands, mostly in the same few folders.
@@ -160,7 +162,7 @@ impl Session {
     /// Whether the map shows a whole drive, and not a folder.
     #[must_use]
     pub fn shows_a_drive(&self) -> bool {
-        self.space.is_some() && self.window.is_at_top(&self.tree.lock())
+        self.space.is_some() && self.window.is_at_top(&self.tree.read())
     }
 
     /// The drive or folder that was scanned.
@@ -172,7 +174,7 @@ impl Session {
     /// The folder on show.
     #[must_use]
     pub fn folder(&self) -> PathBuf {
-        self.tree.lock().path(self.window.view.folder())
+        self.tree.read().path(self.window.view.folder())
     }
 
     /// Whether the map is still to come or to change.
@@ -186,6 +188,29 @@ impl Session {
         self.saving.is_some()
     }
 
+    /// Whether it is still looking for what was typed.
+    #[must_use]
+    pub fn is_searching(&self) -> bool {
+        self.window.search.is_busy()
+    }
+
+    /// Whether something was searched for and the answer is on show.
+    #[must_use]
+    pub fn has_found(&self) -> bool {
+        self.window.search.found().is_some()
+    }
+
+    /// Whether there is a box to search with.
+    #[must_use]
+    pub fn is_finding(&self) -> bool {
+        self.window.search.is_open()
+    }
+
+    /// Puts the search away. `false` if there is none.
+    pub fn close_search(&mut self) -> bool {
+        self.window.search.close()
+    }
+
     #[must_use]
     pub fn tree(&self) -> &SharedTree {
         &self.tree
@@ -197,7 +222,7 @@ impl Session {
         if path.starts_with(&self.root) && !self.disk.is_same_drive(&self.root, path) {
             return false;
         }
-        let tree = self.tree.lock();
+        let tree = self.tree.read();
         let folder = tree.folder_at(path);
         if let Some(folder) = folder {
             self.window.view.show(&tree, folder);
@@ -214,19 +239,19 @@ impl Session {
             self.refresh();
             return true;
         }
-        self.window.obey(ui, &self.tree.lock(), command, settings)
+        self.window.obey(ui, &self.tree.read(), command, settings)
     }
 
     /// What is selected, or else the folder on show.
     #[must_use]
     pub fn target(&self) -> PathBuf {
-        self.tree.lock().path(self.window.target())
+        self.tree.read().path(self.window.target())
     }
 
     /// Everything selected, or else the folder on show.
     #[must_use]
     pub fn targets(&self) -> Vec<PathBuf> {
-        let tree = self.tree.lock();
+        let tree = self.tree.read();
         let nodes = self.window.targets(&tree);
         nodes.iter().map(|&node| tree.path(node)).collect()
     }
@@ -234,7 +259,7 @@ impl Session {
     /// The file that is selected, if one is.
     #[must_use]
     pub fn selected_file(&self) -> Option<PathBuf> {
-        let tree = self.tree.lock();
+        let tree = self.tree.read();
         let selected = self.window.view.selected()?;
         (!tree.is_folder(selected)).then(|| tree.path(selected))
     }
@@ -256,7 +281,7 @@ impl Session {
         self.notice = None;
         self.problem = self.trash_problem(paths, home);
         if self.problem.is_none() {
-            let tree = self.tree.lock();
+            let tree = self.tree.read();
             let scanned = self
                 .scanned_at
                 .map(|time| date::format(time, self.disk.now()));
@@ -270,7 +295,10 @@ impl Session {
     #[must_use]
     pub fn trash_problem(&self, paths: &[PathBuf], home: &Path) -> Option<String> {
         if self.is_scanning() {
-            return Some("nothing can be moved to the Trash during a scan".to_owned());
+            return Some(format!(
+                "nothing can be moved to the {} during a scan",
+                words::trash()
+            ));
         }
         let problem = paths
             .iter()
@@ -284,9 +312,12 @@ impl Session {
     fn problem_with(&self, path: &Path, home: &Path) -> Option<String> {
         let shown = path.display();
         if let Some(reason) = system::refusal(path, &self.root, home) {
-            return Some(format!("can't move {shown} to the Trash: {reason}"));
+            return Some(format!(
+                "can't move {shown} to the {}: {reason}",
+                words::trash()
+            ));
         }
-        let tree = self.tree.lock();
+        let tree = self.tree.read();
         let on_map = tree.node_at(path).map(|node| tree.is_folder(node));
         let on_disk = self.disk.is_folder(path);
         (on_map.is_none() || on_map != on_disk)
@@ -310,8 +341,9 @@ impl Session {
         self.window.leave_out_gone(&tree);
         drop(tree);
         self.trashed += bytes;
+        let trash = words::trash();
         self.notice = Some(format!(
-            "Moved {name} to the Trash. Empty the Trash to get {} back",
+            "Moved {name} to the {trash}. Empty the {trash} to get {} back",
             size::format(bytes)
         ));
         if let Some(time) = self.scanned_at {
@@ -331,7 +363,9 @@ impl Session {
 
     pub fn draw(&mut self, ui: &mut Ui, settings: &mut Settings) -> Option<Wish> {
         let news = self.news();
-        let wish = self.window.draw(ui, &self.tree.lock(), settings, &news);
+        let is_scanning = matches!(self.work, Some(Work::Scan(_)));
+        self.window.search.update(ui, &self.tree, is_scanning);
+        let wish = self.window.draw(ui, &self.tree.read(), settings, &news);
         let answer = self
             .question
             .as_ref()
@@ -354,19 +388,16 @@ impl Session {
     fn news(&self) -> News {
         let saved_at = self.scanned_at.filter(|_| self.is_saved_one);
         let banner = saved_at.map(|time| {
-            let next = match self.work {
-                None => "Click to refresh.",
-                Some(_) => "Refreshing now.",
-            };
-            format!(
-                "Showing a saved scan from {}. {next}",
-                date::format(time, self.disk.now())
-            )
+            let date = date::format(time, self.disk.now());
+            match self.work {
+                None => Banner::Old(date),
+                Some(_) => Banner::Refreshing(date),
+            }
         });
         let progress = self.work.as_ref().map(|work| match work {
-            Work::Scan(_) => window::found("Scanning", &self.tree.lock()),
+            Work::Scan(_) => window::found("Scanning", &self.tree.read()),
             Work::Load(_) => "Opening the saved scan".to_owned(),
-            Work::Refresh(tree, _) => window::found("Refreshing", &tree.lock()),
+            Work::Refresh(tree, _) => window::found("Refreshing", &tree.read()),
         });
         let scanned = self
             .scanned_at
@@ -423,7 +454,7 @@ impl Session {
     fn replace_tree(&mut self, tree: Arc<SharedTree>, unreadable: usize) {
         self.window = self
             .window
-            .moved_to(&self.tree.lock(), &tree.lock(), unreadable);
+            .moved_to(&self.tree.read(), &tree.read(), unreadable);
         self.tree = tree;
     }
 

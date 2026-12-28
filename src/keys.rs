@@ -21,6 +21,9 @@ pub enum Command {
     GoToFolder,
     ChooseFolder,
     ShowDrives,
+    Find,
+    /// Shows nothing on the map but what was found.
+    OnlyFound,
     ToggleList,
     ToggleBiggest,
     ToggleWholeDisk,
@@ -83,6 +86,7 @@ impl Group {
             | Command::ToggleFavourite => Self::Files,
             Command::ToggleList
             | Command::ToggleBiggest
+            | Command::OnlyFound
             | Command::ToggleWholeDisk
             | Command::NextColours
             | Command::Settings
@@ -106,6 +110,9 @@ pub enum Listen {
     WithArrows,
     /// Plain keys belong to something else, such as a text box.
     WithCommand,
+    /// The same in the search box, except those that go down into the list. Nor
+    /// Command-Delete, which clears the text.
+    Searching,
     /// Something is in front of everything else.
     ForWindow,
 }
@@ -219,6 +226,11 @@ const BINDINGS: &[Binding] = &[
         does: "Go to a folder by name",
     },
     Binding {
+        command: Command::Find,
+        keys: &[key(COMMAND, Key::F)],
+        does: "Find by name, in the folder on show",
+    },
+    Binding {
         command: Command::ChooseFolder,
         keys: &[key(SHIFT_COMMAND, Key::O)],
         does: "Choose a folder",
@@ -242,6 +254,11 @@ const BINDINGS: &[Binding] = &[
         command: Command::ToggleBiggest,
         keys: &[key(COMMAND, Key::B)],
         does: "List the biggest files, or the folder",
+    },
+    Binding {
+        command: Command::OnlyFound,
+        keys: &[key(SHIFT_COMMAND, Key::F)],
+        does: "Show only what is found, or everything",
     },
     Binding {
         command: Command::ToggleWholeDisk,
@@ -306,11 +323,19 @@ pub fn pressed(ui: &Ui, listen: Listen) -> Option<Command> {
             Listen::All => true,
             Listen::WithArrows => keys.modifiers.command || is_arrow(keys.logical_key),
             Listen::WithCommand => keys.modifiers.command,
+            Listen::Searching => match command {
+                Command::Trash => false,
+                Command::SelectNext | Command::OpenSelected => true,
+                _ => keys.modifiers.command,
+            },
             Listen::ForWindow => command.is_for_window(),
         })
         .collect();
-    // Shift and Option first, as the same keys without them would match as well.
-    all.sort_by_key(|(keys, _)| !(keys.modifiers.shift || keys.modifiers.alt));
+    // Those with more keys held first, as the same keys without them would match as well.
+    all.sort_by_key(|(keys, _)| {
+        let held = keys.modifiers;
+        !(held.shift || held.alt || held.ctrl)
+    });
     ui.input_mut(|input| {
         let mut all = all.iter();
         all.find(|(keys, _)| input.consume_shortcut(keys))

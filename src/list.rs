@@ -13,9 +13,12 @@ use crate::biggest;
 use crate::colour;
 use crate::details;
 use crate::disk::Disk;
+use crate::find::Found;
 use crate::item_menu;
+use crate::search::Search;
 use crate::settings::{Listed, Settings};
 use crate::size;
+use crate::sort::Sort;
 use crate::tree::{NodeId, Tree};
 use crate::view::View;
 use crate::window::{News, REDRAW_EVERY, Wish};
@@ -24,6 +27,7 @@ const ROW_HEIGHT: f32 = 20.0;
 /// With a second line, for the folder a file is in.
 const TALL_ROW_HEIGHT: f32 = 36.0;
 const MOST_BIGGEST: usize = 100;
+const MOST_FOUND: usize = 1000;
 /// Room for the triangle that marks a folder.
 const MARK_WIDTH: f32 = 16.0;
 
@@ -39,14 +43,26 @@ pub struct List {
 pub struct Of<'a> {
     pub view: &'a View,
     pub listed: Listed,
+    pub sort: Sort,
     pub is_scanning: bool,
+    pub search: &'a Search,
 }
 
-/// What is listed, largest first. Kept, because sorting a very full
+impl Of<'_> {
+    /// What was found, if that is what is listed.
+    fn found(&self) -> Option<&Found> {
+        self.search.found().filter(|_| self.listed == Listed::Found)
+    }
+}
+
+/// What is listed, in order. Kept, because sorting a very full
 /// folder for every frame would be slow.
 struct Order {
     folder: NodeId,
     listed: Listed,
+    /// Of the search, if it is of what was found.
+    version: Option<u64>,
+    sort: Sort,
     items: Vec<NodeId>,
     time: f64,
 }
@@ -155,7 +171,7 @@ impl List {
         };
         let row_height = match of.listed {
             Listed::Folder => ROW_HEIGHT,
-            Listed::Biggest => TALL_ROW_HEIGHT,
+            Listed::Biggest | Listed::Found => TALL_ROW_HEIGHT,
         };
         let reveal = std::mem::take(&mut self.reveals_selected)
             .then(|| items.iter().position(|&item| Some(item) == marked))
@@ -164,7 +180,7 @@ impl List {
         let mut pointer = Pointer::default();
         ScrollArea::vertical()
             // Each folder starts at its top.
-            .id_salt((folder, of.listed == Listed::Biggest))
+            .id_salt((folder, of.listed as u8))
             .auto_shrink(false)
             .show_viewport(ui, |ui, visible| {
                 ui.set_height(items.len() as f32 * row_height);
@@ -180,9 +196,13 @@ impl List {
                 let first = (visible.top() / row_height).floor() as usize;
                 let last = (visible.bottom() / row_height).ceil() as usize;
                 let depth = tree.depth(folder);
+                let whole = match of.found() {
+                    Some(found) => found.size(tree, folder),
+                    None => tree.size(folder),
+                };
                 let in_sight = items.iter().enumerate().take(last).skip(first);
                 for (index, &item) in in_sight {
-                    let share = tree.size(item) as f32 / tree.size(folder).max(1) as f32;
+                    let share = tree.size(item) as f32 / whole.max(1) as f32;
                     let look = Look {
                         rect: row(index),
                         bar: colour::of(tree, item, depth, settings.colour_by),
@@ -190,7 +210,7 @@ impl List {
                         disk: news.disk,
                         is_marked: all_marked.contains(&item),
                         several: selection.contains(item).then_some(&*several),
-                        place: (of.listed == Listed::Biggest).then(|| place(tree, folder, item)),
+                        place: (of.listed != Listed::Folder).then(|| place(tree, folder, item)),
                         details: settings.shows_details.then_some(news.now),
                     };
                     draw_row(ui, tree, item, &look, &mut pointer);
@@ -202,22 +222,31 @@ impl List {
     fn put_in_order(&mut self, ui: &Ui, tree: &Tree, of: Of<'_>) {
         let folder = of.view.folder();
         let time = ui.input(|input| input.time);
+        let version = of.found().map(|_| of.search.version());
         let is_current = self.order.as_ref().is_some_and(|order| {
             let is_due = order.items.is_empty() || time - order.time >= REDRAW_EVERY;
-            order.folder == folder && order.listed == of.listed && !(of.is_scanning && is_due)
+            order.folder == folder
+                && order.listed == of.listed
+                && order.version == version
+                && order.sort == of.sort
+                && !(of.is_scanning && is_due)
         });
         if !is_current {
-            let items = match of.listed {
-                Listed::Folder => {
-                    let mut items = tree.children(folder).to_vec();
-                    items.sort_by(|&a, &b| tree.largest_first(a, b));
-                    items
-                }
+            // Of the biggest and what is found, only the largest are listed,
+            // whatever order they are then in.
+            let mut items = match of.listed {
+                Listed::Folder => tree.children(folder).to_vec(),
                 Listed::Biggest => biggest::files(tree, folder, MOST_BIGGEST),
+                Listed::Found => of
+                    .found()
+                    .map_or_else(Vec::new, |found| found.largest(tree, folder, MOST_FOUND)),
             };
+            of.sort.sort(tree, &mut items);
             self.order = Some(Order {
                 folder,
                 listed: of.listed,
+                version,
+                sort: of.sort,
                 items,
                 time,
             });
@@ -234,7 +263,7 @@ pub fn marked(tree: &Tree, view: &View, listed: Listed) -> Option<NodeId> {
 fn listed_as(tree: &Tree, folder: NodeId, listed: Listed, node: NodeId) -> Option<NodeId> {
     match listed {
         Listed::Folder => tree.item_holding(folder, node),
-        Listed::Biggest => Some(node),
+        Listed::Biggest | Listed::Found => Some(node),
     }
 }
 

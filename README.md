@@ -25,6 +25,11 @@ Nothing is scanned until you pick it, and it is only ever read.
 | Click | Select it |
 | Double-click a folder | Show that folder on its own |
 | Pick **Biggest Files** above the list | See the 100 largest files in the folder on show, at any depth. Double-click one to go to its folder |
+| Click **Find** and type part of a name, or endings like `.mkv .mp4` | See what matches in the folder on show, and how much space it takes up. Every word must be in the name, and any one of the endings will do. A folder that matches counts in full |
+| Use `*` for anything and `?` for one character | Say how the whole name goes: `film*.mkv` starts with "film" and ends with ".mkv", `film*` just starts with it. Put a name with spaces in quotes: `"my film*.mkv"` |
+| Click **Recent** beside it | Search for something again, or clear the list. The last 20 that found anything are kept |
+| Tick **Only These** beside it | Show nothing on the map but what was found |
+| Click **Name** or **Size** above the list | Sort by it. Click again to turn the order round |
 | Click a folder in the path above the map | Go there |
 | Click with two fingers, on an item or a part of the path across the top | Open a file, in its usual app or another, take a Quick Look, reveal it in the Finder, copy its path or move it to the Trash |
 | Swipe right or left with two fingers | Go back or forward |
@@ -46,6 +51,8 @@ Nothing is scanned until you pick it, and it is only ever read.
 | `Option-Command-C` | Copy the path of what is selected |
 | `Command-Delete` | Move everything selected to the Trash, after asking once |
 | `Shift-Command-G` | Go to a folder: type a path or part of a name. `Tab` finishes it, the arrows pick, `Return` goes |
+| `Command-F` | Find files and folders by name. `Down` or `Return` goes to what was found, `Up` goes back through earlier searches, `Escape` puts the search away |
+| `Shift-Command-F` | Show only what was found, or everything |
 | `Command-O` or `Shift-Command-C` | Show the drives and favourites |
 | `Shift-Command-O` | Choose a folder |
 | `Command-1` to `Command-9` | Open a favourite |
@@ -61,8 +68,8 @@ Nothing is scanned until you pick it, and it is only ever read.
 
 Most of these are in the menus too.
 
-Nothing is ever deleted, only moved to the Trash, and only after asking. midden
-won't move a whole drive, your home folder or the usual folders in it, anything
+Nothing is ever deleted, only moved to the Trash (the Bin, on a Mac in British
+English), and only after asking. midden won't move a whole drive, your home folder or the usual folders in it, anything
 that belongs to macOS, or anything that has changed since the scan.
 
 Sizes are the space used on disk. A file with several hard links is counted
@@ -77,8 +84,9 @@ Privacy & Security, lets it read more of them.
 Discs and read-only disk images are not in the list of drives, as there is
 nothing to clear on them.
 
-midden is light or dark as the Mac is, unless Settings says otherwise. Settings
-are kept in `~/Library/Application Support/midden/settings.toml`. The window
+midden is light or dark as the Mac is, unless Settings says otherwise. Settings,
+favourites and recent searches are kept in
+`~/Library/Application Support/midden/settings.toml`. The window
 opens where it was last time, at the same size, which macOS keeps with the app's
 preferences.
 

@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use eframe::egui::{EventFilter, Id, Modal, Popup, Ui, ViewportCommand};
+use eframe::egui::{EventFilter, Id, Key, Modal, Modifiers, Popup, Ui, ViewportCommand};
 
 use crate::about;
 use crate::cache::Cache;
@@ -14,6 +14,7 @@ use crate::disk::{Disk, Drive};
 use crate::goto::{GoTo, Known};
 use crate::keys::{self, Command, Listen};
 use crate::options::{self, Picked};
+use crate::search;
 use crate::session::Session;
 use crate::settings::{Settings, Store};
 use crate::shortcuts;
@@ -21,6 +22,7 @@ use crate::start::{self, Choice, Start};
 use crate::swipe::Swipe;
 use crate::system::MacDisk;
 use crate::window::Wish;
+use crate::words;
 use tracing::{debug, info, warn};
 
 /// Seconds between looking for drives that were plugged in or removed.
@@ -91,6 +93,8 @@ pub struct App {
     title: String,
     /// What a menu has asked for.
     asked: Option<Command>,
+    /// Whether the keyboard is with the search box.
+    is_typing: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +154,7 @@ impl App {
             problem,
             title: String::new(),
             asked: None,
+            is_typing: false,
         }
     }
 
@@ -211,8 +216,13 @@ impl App {
             return session.show_problem(problem);
         }
         let trash = |path: &PathBuf| {
-            (self.mac.trash)(path)
-                .map_err(|error| format!("can't move {} to the Trash: {error}", path.display()))
+            (self.mac.trash)(path).map_err(|error| {
+                format!(
+                    "can't move {} to the {}: {error}",
+                    path.display(),
+                    words::trash()
+                )
+            })
         };
         // Stops at the first that macOS refuses, as the rest are likely to go
         // the same way.
@@ -255,7 +265,12 @@ impl App {
             | Command::Shortcuts => true,
             Command::ShowLog => self.mac.log.is_some(),
             Command::Forward => self.session.is_some(),
-            Command::Trash => self.screen == Screen::Map && !self.is_scanning(),
+            // While typing, its keys are for clearing the text.
+            Command::Trash => self.screen == Screen::Map && !self.is_scanning() && !self.is_typing,
+            Command::OnlyFound => {
+                let session = self.session.as_ref();
+                self.screen == Screen::Map && session.is_some_and(Session::has_found)
+            }
             Command::OpenFile | Command::OpenFileWith => {
                 let session = self.session.as_ref();
                 self.screen == Screen::Map && session.and_then(Session::selected_file).is_some()
@@ -303,7 +318,8 @@ impl App {
     #[must_use]
     pub fn is_busy(&self) -> bool {
         let is_saving = self.session.as_ref().is_some_and(Session::is_saving);
-        self.is_scanning() || is_saving
+        let is_searching = self.session.as_ref().is_some_and(Session::is_searching);
+        self.is_scanning() || is_saving || is_searching
     }
 
     #[must_use]
@@ -322,6 +338,8 @@ impl App {
             ui.ctx().set_theme(theme);
         }
         self.look_for_drives(ui);
+        self.is_typing =
+            self.screen == Screen::Map && ui.memory(|memory| memory.has_focus(search::box_id()));
         let action = self.command(ui);
         let action = action.or_else(|| dropped_folder(ui).map(Action::Open));
         let picked = match self.screen {
@@ -391,8 +409,17 @@ impl App {
             change_window(ui, keys::pressed(ui, Listen::ForWindow)?);
             return None;
         }
+        if self.screen == Screen::Map
+            && let Some(session) = &mut self.session
+            && session.is_finding()
+            && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            session.close_search();
+            return None;
+        }
         let button = ui.memory(|memory| memory.focused());
         let listen = match (self.screen, button) {
+            _ if self.is_typing => Listen::Searching,
             (Screen::Map, None) => Listen::All,
             (Screen::Map, Some(button)) => {
                 keep_arrows(ui, button);
@@ -406,6 +433,14 @@ impl App {
             // The keyboard is back with the files.
             ui.memory_mut(|memory| memory.surrender_focus(button));
         }
+        let command = match (listen, command) {
+            // Goes down to what was found, and stays there.
+            (Listen::Searching, Some(Command::SelectNext | Command::OpenSelected)) => {
+                ui.memory_mut(|memory| memory.surrender_focus(search::box_id()));
+                Some(Command::SelectNext)
+            }
+            _ => command,
+        };
         let command = command.or_else(|| self.swipe.finished(ui))?;
         self.obey(ui, command)
     }
@@ -524,7 +559,7 @@ impl App {
             Wish::OpenWith(path, app) => Some(Action::OpenFile(path, Some(app))),
             Wish::OpenWithOther(path) => Some(Action::OpenFileWithOther(path)),
             Wish::QuickLook(path) => Some(Action::QuickLook(path)),
-            Wish::Refresh => None,
+            Wish::Refresh | Wish::Find => None,
         }
     }
 

@@ -43,7 +43,7 @@ pub fn refusal(path: &Path, scanned: &Path, home: &Path) -> Option<&'static str>
     let names = || path.components().map(Component::as_os_str);
     let is_any = |list: &[&str]| list.iter().any(|&other| path == Path::new(other));
     if names().any(|name| name == ".Trash" || name == ".Trashes") {
-        return Some("it is in the Trash already");
+        return Some("it is there already");
     }
     let is_drive = path
         .parent()

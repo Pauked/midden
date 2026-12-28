@@ -60,9 +60,7 @@ fn wait(harness: &mut Harness<'_, App>) {
 }
 
 fn has_banner(harness: &Harness<'_, App>) -> bool {
-    harness
-        .query_by_label_contains("Showing a saved scan from")
-        .is_some()
+    harness.query_by_label_contains(" scan from ").is_some()
 }
 
 fn has_row(harness: &Harness<'_, App>, name: &str) -> bool {
