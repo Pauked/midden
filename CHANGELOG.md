@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.19
+
+### Changed
+
+- About says that midden was inspired by SpaceMonger v1, the original, and not a later version
+- The three largest source files are split into smaller ones, by what each part does. Nothing works differently
+
 ## 0.0.18
 
 ### Added

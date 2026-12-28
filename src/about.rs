@@ -26,7 +26,7 @@ pub fn draw(ui: &Ui) -> Option<Choice> {
         ui.add_space(6.0);
         ui.label("See what is filling a disk, as one picture.");
         ui.label("Made by Paul Healey.");
-        ui.weak("Inspired by SpaceMonger, by Sean Werkema.");
+        ui.weak("Inspired by SpaceMonger v1, by Sean Werkema.");
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             let closes = ui.button("Close").clicked();

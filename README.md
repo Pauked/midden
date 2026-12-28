@@ -157,6 +157,6 @@ cargo run --release --example reel -- --config midden.demo.toml --out-dir <dir>
 
 ## Credit
 
-Inspired by [SpaceMonger](https://github.com/seanofw/spacemonger1) by Sean
+Inspired by [SpaceMonger v1](https://github.com/seanofw/spacemonger1) by Sean
 Werkema (1997). midden follows its layout method, but is written from scratch
 and shares no code with it.

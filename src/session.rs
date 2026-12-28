@@ -1,34 +1,30 @@
 //! One folder's scan, wherever it comes from: the disk, or saved from last time.
 
+mod trashing;
+mod work;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime};
+use std::thread::JoinHandle;
+use std::time::{Duration, SystemTime};
 
 use eframe::egui::Ui;
+use tracing::{debug, info, warn};
 
+pub use self::work::Worker;
+use self::work::{Work, start_loading, start_scan};
 use crate::banner::Banner;
-use crate::cache::{Cache, Saved};
+use crate::cache::Cache;
 use crate::changes::Changes;
 use crate::date;
 use crate::disk::{Disk, Space};
 use crate::keys::Command;
 use crate::progress::Progress;
-use crate::scan::ScanError;
 use crate::settings::Settings;
-use crate::size;
-use crate::system::{self, MacDisk};
+use crate::system::MacDisk;
 use crate::trash::Question;
-use crate::tree::{NodeId, SharedTree, Tree};
+use crate::tree::{SharedTree, Tree};
 use crate::window::{News, Window, Wish};
-use crate::words;
-use tracing::{debug, info, warn};
-
-/// There can be thousands, mostly in the same few folders.
-const MOST_UNREADABLE_LOGGED: usize = 50;
-
-/// A running scan, which ends with what it could not read.
-pub type Worker = JoinHandle<Result<Vec<PathBuf>, ScanError>>;
 
 pub struct Session {
     root: PathBuf,
@@ -55,25 +51,6 @@ pub struct Session {
     trashed: u64,
 }
 
-/// What is going on in the background.
-enum Work {
-    /// Adding to the tree on show.
-    Scan(Progress, Worker),
-    /// Reading a saved scan. `None` if it was no good.
-    Load(JoinHandle<Option<(Saved, Option<Changes>)>>),
-    /// Making a new tree to take the place of the one on show.
-    Refresh(Progress, Arc<SharedTree>, Worker),
-}
-
-impl Work {
-    fn is_finished(&self) -> bool {
-        match self {
-            Self::Scan(_, worker) | Self::Refresh(_, _, worker) => worker.is_finished(),
-            Self::Load(loader) => loader.is_finished(),
-        }
-    }
-}
-
 /// Stops any scan, as nobody will see the rest of it.
 impl Drop for Session {
     fn drop(&mut self) {
@@ -92,25 +69,7 @@ impl Session {
             info!(root = %root.display(), "no saved scan, so scanning");
             return Self::scan(root, cache, disk);
         }
-        let loader = thread::spawn({
-            let (root, cache) = (root.clone(), cache.clone());
-            move || {
-                let start = Instant::now();
-                let saved = cache.load(&root);
-                let took = start.elapsed();
-                match &saved {
-                    Some(saved) => info!(
-                        root = %root.display(),
-                        files = saved.tree.files(),
-                        bytes = saved.tree.size(saved.tree.root()),
-                        ?took,
-                        "opened the saved scan"
-                    ),
-                    None => warn!(root = %root.display(), ?took, "the saved scan is no good"),
-                }
-                saved.map(|saved| (saved, cache.load_changes(&root)))
-            }
-        });
+        let loader = start_loading(root.clone(), cache.clone());
         let tree = Arc::new(SharedTree::new(Tree::new(root)));
         Self::with(tree, Some(Work::Load(loader)), cache, disk)
     }
@@ -303,87 +262,6 @@ impl Session {
         self.problem = Some(problem);
     }
 
-    /// Whether it is waiting for an answer.
-    #[must_use]
-    pub fn is_asking(&self) -> bool {
-        self.question.is_some()
-    }
-
-    /// Asks before moving things to the Trash, or says why they can't be.
-    pub fn ask_to_trash(&mut self, paths: &[PathBuf], home: &Path) {
-        self.notice = None;
-        self.problem = self.trash_problem(paths, home);
-        if self.problem.is_none() {
-            let tree = self.tree.read();
-            let scanned = self
-                .scanned_at
-                .map(|time| date::format(time, self.disk.now()));
-            let nodes: Vec<NodeId> = paths.iter().filter_map(|path| tree.node_at(path)).collect();
-            self.question = Some(Question::new(&tree, &nodes, scanned.as_deref()));
-        }
-    }
-
-    /// Why things on the map can't be moved to the Trash. One that can't be is
-    /// enough to leave them all alone.
-    #[must_use]
-    pub fn trash_problem(&self, paths: &[PathBuf], home: &Path) -> Option<String> {
-        if self.is_scanning() {
-            return Some(format!(
-                "nothing can be moved to the {} during a scan",
-                words::trash()
-            ));
-        }
-        let problem = paths
-            .iter()
-            .find_map(|path| self.problem_with(path, home))?;
-        Some(match paths.len() {
-            1 => problem,
-            count => format!("{problem}. None of the {count} items was moved"),
-        })
-    }
-
-    fn problem_with(&self, path: &Path, home: &Path) -> Option<String> {
-        let shown = path.display();
-        if let Some(reason) = system::refusal(path, &self.root, home) {
-            return Some(format!(
-                "can't move {shown} to the {}: {reason}",
-                words::trash()
-            ));
-        }
-        let tree = self.tree.read();
-        let on_map = tree.node_at(path).map(|node| tree.is_folder(node));
-        let on_disk = self.disk.is_folder(path);
-        (on_map.is_none() || on_map != on_disk)
-            .then(|| format!("{shown} has gone or changed since the scan, so was left alone"))
-    }
-
-    /// Takes things that are now in the Trash off the map.
-    pub fn trashed(&mut self, paths: &[PathBuf]) {
-        let mut tree = self.tree.lock();
-        let nodes: Vec<NodeId> = paths.iter().filter_map(|path| tree.node_at(path)).collect();
-        let name = match nodes[..] {
-            [] => return,
-            [node] => tree.name(node).to_string_lossy().into_owned(),
-            _ => format!("{} items", nodes.len()),
-        };
-        let bytes: u64 = nodes.iter().map(|&node| tree.size(node)).sum();
-        for node in nodes {
-            info!(path = %tree.path(node).display(), bytes = tree.size(node), "moved to the Trash");
-            tree.remove(node);
-        }
-        self.window.leave_out_gone(&tree);
-        drop(tree);
-        self.trashed += bytes;
-        let trash = words::trash();
-        self.notice = Some(format!(
-            "Moved {name} to the {trash}. Empty the {trash} to get {} back",
-            size::format(bytes)
-        ));
-        if let Some(time) = self.scanned_at {
-            self.keep(time);
-        }
-    }
-
     /// Scans again, leaving the map as it is until that is done.
     pub fn refresh(&mut self) {
         if self.work.is_none() {
@@ -450,150 +328,4 @@ impl Session {
             problem: self.problem.clone(),
         }
     }
-
-    /// Notices when work in the background ends. The error is why there is
-    /// nothing to show.
-    pub fn finish_work(&mut self) -> Result<(), String> {
-        if let Some(saving) = self.saving.take_if(|saving| saving.is_finished())
-            && let Err(error) = saving.join().unwrap_or_else(|_| Err(stopped()))
-        {
-            self.show_problem(format!("can't save this scan: {error}"));
-        }
-        if let Some(comparing) = self.comparing.take_if(|work| work.is_finished()) {
-            self.window.show_changes(comparing.join().ok());
-        }
-        match self.work.take_if(|work| work.is_finished()) {
-            None => {}
-            Some(Work::Scan(_, worker)) => {
-                let unreadable = result(worker)?;
-                self.window.finish(unreadable);
-                self.save();
-            }
-            Some(Work::Load(loader)) => match loader.join().ok().flatten() {
-                Some((saved, changes)) => {
-                    self.replace_tree(Arc::new(SharedTree::new(saved.tree)), saved.unreadable);
-                    self.scanned_at = Some(saved.time);
-                    self.space = saved.space;
-                    self.is_saved_one = true;
-                    self.window.show_changes(changes);
-                }
-                None => *self = Self::scan(self.root.clone(), self.cache.clone(), self.disk),
-            },
-            Some(Work::Refresh(_, tree, worker)) => match result(worker) {
-                Ok(unreadable) => {
-                    let (old, since) = (Arc::clone(&self.tree), self.scanned_at);
-                    self.replace_tree(tree, unreadable);
-                    self.is_saved_one = false;
-                    self.save();
-                    self.compare(old, since);
-                }
-                Err(problem) => self.show_problem(problem),
-            },
-        }
-        Ok(())
-    }
-
-    fn replace_tree(&mut self, tree: Arc<SharedTree>, unreadable: usize) {
-        self.window = self
-            .window
-            .moved_to(&self.tree.read(), &tree.read(), unreadable);
-        self.tree = tree;
-    }
-
-    /// Notes the time of a scan that has just finished, and saves it.
-    fn save(&mut self) {
-        let time = self.disk.now();
-        self.scanned_at = Some(time);
-        self.space = self.disk.space(&self.root);
-        self.trashed = 0;
-        self.keep(time);
-    }
-
-    /// Works out what has changed since the scan before, and saves that too.
-    fn compare(&mut self, old: Arc<SharedTree>, since: Option<SystemTime>) {
-        let (Some(since), Some(time)) = (since, self.scanned_at) else {
-            return;
-        };
-        let (new, cache, root) = (
-            Arc::clone(&self.tree),
-            self.cache.clone(),
-            self.root.clone(),
-        );
-        self.comparing = Some(thread::spawn(move || {
-            let start = Instant::now();
-            let changes = Changes::between(&old.read(), &new.read(), since);
-            let saved = cache.save_changes(&root, &changes, time);
-            debug!(is_saved = saved.is_ok(), took = ?start.elapsed(), "compared the scans");
-            changes
-        }));
-    }
-
-    /// Saves the scan on show, in place of the last one.
-    fn keep(&mut self, time: SystemTime) {
-        // Two at once would write the same file.
-        if let Some(saving) = self.saving.take() {
-            let _ = saving.join();
-        }
-        let (cache, tree) = (self.cache.clone(), Arc::clone(&self.tree));
-        let (unreadable, space) = (self.window.unreadable(), self.space);
-        self.saving = Some(thread::spawn(move || {
-            let start = Instant::now();
-            let saved = cache.save(&tree, unreadable, space, time);
-            debug!(is_saved = saved.is_ok(), took = ?start.elapsed(), "saved the scan");
-            saved
-        }));
-    }
-}
-
-fn start_scan(disk: &'static dyn Disk, root: PathBuf) -> (Arc<SharedTree>, Worker) {
-    let tree = Arc::new(SharedTree::new(Tree::new(&root)));
-    let worker = thread::spawn({
-        let tree = Arc::clone(&tree);
-        move || {
-            let start = Instant::now();
-            info!(root = %root.display(), "scan started");
-            let result = disk.scan(&root, &tree);
-            log_scan(&root, &tree, &result, start.elapsed());
-            result
-        }
-    });
-    (tree, worker)
-}
-
-fn log_scan(
-    root: &Path,
-    tree: &SharedTree,
-    result: &Result<Vec<PathBuf>, ScanError>,
-    took: Duration,
-) {
-    let root = root.display();
-    let unreadable = match result {
-        Ok(unreadable) => unreadable,
-        Err(error) => return warn!(%root, ?took, "scan failed: {error}"),
-    };
-    if tree.is_stopped() {
-        return info!(%root, ?took, "scan stopped, as nobody was looking");
-    }
-    let (files, bytes) = {
-        let tree = tree.lock();
-        (tree.files(), tree.size(tree.root()))
-    };
-    let count = unreadable.len();
-    info!(%root, files, bytes, unreadable = count, ?took, "scan finished");
-    for path in unreadable.iter().take(MOST_UNREADABLE_LOGGED) {
-        debug!(path = %path.display(), "couldn't be read");
-    }
-}
-
-/// How many things a finished scan could not read, or why it failed.
-fn result(worker: Worker) -> Result<usize, String> {
-    match worker.join() {
-        Ok(Ok(unreadable)) => Ok(unreadable.len()),
-        Ok(Err(error)) => Err(error.to_string()),
-        Err(_) => Err(stopped().to_string()),
-    }
-}
-
-fn stopped() -> std::io::Error {
-    std::io::Error::other("the work stopped unexpectedly")
 }
