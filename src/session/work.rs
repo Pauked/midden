@@ -14,6 +14,7 @@ use crate::changes::Changes;
 use crate::disk::Disk;
 use crate::progress::Progress;
 use crate::scan::ScanError;
+use crate::size;
 use crate::tree::{SharedTree, Tree};
 
 /// There can be thousands, mostly in the same few folders.
@@ -61,6 +62,9 @@ impl Session {
             Some(Work::Scan(_, worker)) => {
                 let unreadable = result(worker)?;
                 self.window.finish(unreadable);
+                if let Some(problem) = too_full(&self.tree) {
+                    self.show_problem(problem);
+                }
                 self.save();
             }
             Some(Work::Load(loader)) => match loader.join().ok().flatten() {
@@ -77,6 +81,9 @@ impl Session {
                 Ok(unreadable) => {
                     let (old, since) = (Arc::clone(&self.tree), self.scanned_at);
                     self.replace_tree(tree, unreadable);
+                    if let Some(problem) = too_full(&self.tree) {
+                        self.show_problem(problem);
+                    }
                     self.is_saved_one = false;
                     self.save();
                     self.compare(old, since);
@@ -197,6 +204,18 @@ fn log_scan(
     for path in unreadable.iter().take(MOST_UNREADABLE_LOGGED) {
         debug!(path = %path.display(), "couldn't be read");
     }
+}
+
+/// Why some of what was scanned is missing, if there was too much to hold.
+fn too_full(tree: &SharedTree) -> Option<String> {
+    let tree = tree.read();
+    let held = u64::try_from(tree.places()).unwrap_or(u64::MAX);
+    (!tree.has_room()).then(|| {
+        format!(
+            "too many files and folders to show them all: the scan stopped at {}, and the rest isn't in the sizes",
+            size::count(held)
+        )
+    })
 }
 
 /// How many things a finished scan could not read, or why it failed.

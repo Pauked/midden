@@ -164,3 +164,25 @@ fn stops_early_when_nobody_is_watching() -> TestResult {
     assert_eq!(shared.lock().files(), 0);
     Ok(())
 }
+
+#[test]
+fn stops_adding_when_the_tree_is_full_and_keeps_what_it_has() -> TestResult {
+    let disk = tempdir()?;
+    for folder in ["one", "two", "three"] {
+        fs::create_dir(disk.path().join(folder))?;
+        for file in ["a", "b", "c"] {
+            fs::write(disk.path().join(folder).join(file), vec![1; 1_000])?;
+        }
+    }
+    let shared = SharedTree::new(Tree::with_limit(disk.path(), 6));
+    let unreadable = scan::scan(disk.path(), &shared)?;
+    let tree = shared.lock();
+    assert!(!tree.has_room());
+    assert_eq!(tree.places(), 6);
+    // What it found still adds up.
+    let files = tree.nodes().filter(|&node| !tree.is_folder(node)).count();
+    assert_eq!(tree.files(), files as u64);
+    // The folders it never got to are not in the sizes.
+    assert!(!unreadable.is_empty());
+    Ok(())
+}

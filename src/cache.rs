@@ -241,6 +241,10 @@ fn decode(bytes: &[u8]) -> Option<(Tree, usize, Option<Space>)> {
             folders.push(Some(root.top()));
             continue;
         };
+        // More than a tree can hold, so it can't be from a scan.
+        if !tree.has_room() {
+            return None;
+        }
         let parent = (*folders.get(usize::try_from(parent).ok()?)?)?;
         folders.push(if kind == FOLDER {
             Some(tree.add_folder(parent, name))

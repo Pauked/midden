@@ -60,6 +60,7 @@ pub fn scan(root: &Path, tree: &SharedTree) -> Result<Vec<PathBuf>, ScanError> {
             jobs,
             to_do: Vec::new(),
             waiting: 0,
+            is_full: false,
             linked: HashSet::new(),
             unreadable: Vec::new(),
         };
@@ -130,6 +131,8 @@ struct Collector<'a> {
     to_do: Vec<Job>,
     /// Folders handed out and not yet back.
     waiting: usize,
+    /// The tree has no room for more, so the scan stops.
+    is_full: bool,
     /// Files with more than one hard link that have been counted.
     linked: HashSet<u64>,
     unreadable: Vec<PathBuf>,
@@ -143,7 +146,7 @@ impl Collector<'_> {
             folder: top,
         });
         self.hand_out()?;
-        while self.waiting > 0 && !self.tree.is_stopped() {
+        while self.waiting > 0 && !self.tree.is_stopped() && !self.is_full {
             let Found { job, what } = found.recv().map_err(io::Error::other)?;
             match what {
                 What::Part(entries) => self.add(&job, entries),
@@ -154,12 +157,18 @@ impl Collector<'_> {
             }
             self.hand_out()?;
         }
+        if self.is_full {
+            // Not looked in, so missing from the sizes.
+            let to_do = self.to_do.drain(..).map(|job| job.path);
+            self.unreadable.extend(to_do);
+        }
         self.tree.lock().sort();
         Ok(self.unreadable)
     }
 
     fn hand_out(&mut self) -> io::Result<()> {
-        while self.waiting < HANDED_OUT
+        while !self.is_full
+            && self.waiting < HANDED_OUT
             && let Some(job) = self.to_do.pop()
         {
             self.waiting += 1;
@@ -187,6 +196,11 @@ impl Collector<'_> {
     fn add(&mut self, job: &Job, entries: Vec<Entry>) {
         let mut tree = self.tree.lock();
         for entry in entries {
+            if !tree.has_room() {
+                self.is_full = true;
+                self.unreadable.push(job.path.clone());
+                return;
+            }
             match entry.kind {
                 Kind::Folder => {
                     let path = job.path.join(&entry.name);

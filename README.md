@@ -83,7 +83,8 @@ left out. Copies that share space on APFS are each counted in full. A folder
 that is only in the cloud, in Dropbox, iCloud Drive and the like, is shown empty,
 as nothing in it is on this Mac: midden doesn't open it, so nothing is fetched.
 Files you have downloaded count in full, and those left in the cloud count as
-nothing.
+nothing. One scan holds up to about 4.3 billion files and folders; past that it
+stops, says so, and shows what it found.
 
 During a scan of a whole drive, the bottom line says how many of its files and
 folders have been read, out of about how many macOS says there are, and about how

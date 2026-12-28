@@ -116,6 +116,9 @@ const SPACE: &[Part] = &[
     Part::Text(
         "A folder that is only in the cloud, in Dropbox, iCloud Drive and the like, is shown empty, as nothing in it is on this Mac. midden doesn't open it, so nothing is fetched. Files you have downloaded count in full.",
     ),
+    Part::Text(
+        "One scan holds up to about 4.3 billion files and folders. Past that it stops, says so, and shows what it found.",
+    ),
 ];
 
 const TRASH: &[Part] = &[

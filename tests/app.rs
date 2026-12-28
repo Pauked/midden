@@ -279,3 +279,16 @@ fn the_list_can_be_hidden() {
     harness.run_steps(30);
     assert!(harness.query_by_label("films, 4.0 MB").is_some());
 }
+
+#[test]
+fn says_when_there_are_too_many_files_to_show_them_all() {
+    let mut full = Tree::with_limit("/disk", 3);
+    let folder = full.add_folder(full.top(), "films");
+    full.add_file(folder, "reel", 5_000);
+    let tree = Arc::new(SharedTree::new(full));
+    let scan = thread::spawn(|| Ok(Vec::new()));
+    let mut harness = window(showing(Session::watching(tree, scan)));
+    harness.run_steps(10);
+    assert!(harness.query_by_label_contains("too many").is_some());
+    assert!(harness.query_by_label_contains("films").is_some());
+}

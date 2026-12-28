@@ -1,20 +1,21 @@
 //! The folders and files found on a disk, with sizes added up and sorted.
 
 use std::cmp::Ordering;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering as Atomic};
 use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// A file or folder in a [`Tree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct NodeId(usize);
+pub struct NodeId(u32);
 
 impl NodeId {
     /// Its place in [`Tree::nodes`].
     #[must_use]
     pub fn index(self) -> usize {
-        self.0
+        self.0 as usize
     }
 }
 
@@ -30,20 +31,33 @@ impl FolderId {
     }
 }
 
+const FOLDER: u8 = 1;
+/// It has been removed. Its place is kept, so that every other id still fits.
+const GONE: u8 = 2;
+
+/// Kept small: a scan of a whole drive has millions.
 #[derive(Debug)]
 struct Node {
-    name: OsString,
     size: u64,
     /// When it was last changed, in seconds since 1970; for a folder, the newest
     /// file in it. 0 if not known.
     modified: u64,
-    parent: Option<NodeId>,
-    children: Vec<NodeId>,
+    /// Where its name starts in [`Tree::names`]. It ends where the next one's
+    /// starts, as they are added together.
+    name: usize,
+    /// The folder it is in. The root's is itself.
+    parent: u32,
     /// How many files it is: one, or as many as are inside.
     files: u32,
-    is_folder: bool,
-    /// It has been removed. Its place is kept, so that every other id still fits.
-    is_gone: bool,
+    /// For a folder, its place in [`Tree::contents`].
+    contents: u32,
+    flags: u8,
+}
+
+impl Node {
+    fn is(&self, flag: u8) -> bool {
+        self.flags & flag != 0
+    }
 }
 
 /// Everything found so far. Files and folders can be added in any order, and
@@ -51,23 +65,54 @@ struct Node {
 #[derive(Debug)]
 pub struct Tree {
     nodes: Vec<Node>,
+    /// Every name, one after another, in the order of `nodes`.
+    names: Vec<u8>,
+    /// What is directly inside each folder.
+    contents: Vec<Vec<NodeId>>,
+    /// The most items it holds, the root among them.
+    most: usize,
+}
+
+/// The most items a tree can hold, so every id fits in a `u32` and no count of
+/// files can overflow. It would take hundreds of gigabytes to get there.
+const MOST: usize = u32::MAX as usize;
+
+/// A place in one of the tree's lists. Below [`MOST`] while the tree has room.
+fn place(index: usize) -> u32 {
+    u32::try_from(index).unwrap_or(u32::MAX)
 }
 
 impl Tree {
     #[must_use]
-    pub fn new(root_name: impl Into<OsString>) -> Self {
+    pub fn new(root_name: impl AsRef<OsStr>) -> Self {
+        Self::with_limit(root_name, MOST)
+    }
+
+    /// A tree that holds at most `most` items, the root among them, or as many
+    /// as any tree can if that is fewer.
+    #[must_use]
+    pub fn with_limit(root_name: impl AsRef<OsStr>, most: usize) -> Self {
         Self {
             nodes: vec![Node {
-                name: root_name.into(),
                 size: 0,
                 modified: 0,
-                parent: None,
-                children: Vec::new(),
+                name: 0,
+                parent: 0,
                 files: 0,
-                is_folder: true,
-                is_gone: false,
+                contents: 0,
+                flags: FOLDER,
             }],
+            names: root_name.as_ref().as_bytes().to_vec(),
+            contents: vec![Vec::new()],
+            most: most.clamp(1, MOST),
         }
+    }
+
+    /// Whether another item can be added. Once it can't, anything more is left
+    /// out, so ask before adding what comes from a disk.
+    #[must_use]
+    pub fn has_room(&self) -> bool {
+        self.nodes.len() < self.most
     }
 
     /// The root, for adding things to.
@@ -77,55 +122,63 @@ impl Tree {
     }
 
     /// Adds a file, and its size to every folder it is in.
-    pub fn add_file(&mut self, parent: FolderId, name: impl Into<OsString>, size: u64) -> NodeId {
-        let id = self.add(parent, name.into(), size, false);
+    pub fn add_file(&mut self, parent: FolderId, name: impl AsRef<OsStr>, size: u64) -> NodeId {
+        let id = self.add(parent, name.as_ref(), size, false);
         let mut above = Some(parent.0);
         while let Some(folder) = above {
-            let folder = &mut self.nodes[folder.0];
-            folder.size += size;
-            folder.files += 1;
-            above = folder.parent;
+            let node = &mut self.nodes[folder.index()];
+            node.size += size;
+            node.files += 1;
+            above = self.parent(folder);
         }
         id
     }
 
-    pub fn add_folder(&mut self, parent: FolderId, name: impl Into<OsString>) -> FolderId {
-        FolderId(self.add(parent, name.into(), 0, true))
+    pub fn add_folder(&mut self, parent: FolderId, name: impl AsRef<OsStr>) -> FolderId {
+        FolderId(self.add(parent, name.as_ref(), 0, true))
     }
 
-    fn add(&mut self, parent: FolderId, name: OsString, size: u64, is_folder: bool) -> NodeId {
-        let id = NodeId(self.nodes.len());
+    fn add(&mut self, parent: FolderId, name: &OsStr, size: u64, is_folder: bool) -> NodeId {
+        debug_assert!(self.has_room(), "added to a full tree");
+        let id = NodeId(place(self.nodes.len()));
+        let contents = if is_folder {
+            self.contents.push(Vec::new());
+            place(self.contents.len() - 1)
+        } else {
+            0
+        };
         self.nodes.push(Node {
-            name,
             size,
             modified: 0,
-            parent: Some(parent.0),
-            children: Vec::new(),
+            name: self.names.len(),
+            parent: parent.0.0,
             files: u32::from(!is_folder),
-            is_folder,
-            is_gone: false,
+            contents,
+            flags: if is_folder { FOLDER } else { 0 },
         });
-        self.nodes[parent.0.0].children.push(id);
+        self.names.extend_from_slice(name.as_bytes());
+        let inside = self.nodes[parent.0.index()].contents;
+        self.contents[inside as usize].push(id);
         id
     }
 
     /// Says when a file was last changed, in seconds since 1970.
     pub fn set_modified(&mut self, file: NodeId, seconds: u64) {
         let mut next = Some(file);
-        while let Some(node) = next {
-            let node = &mut self.nodes[node.0];
+        while let Some(id) = next {
+            let node = &mut self.nodes[id.index()];
             if node.modified >= seconds {
                 return;
             }
             node.modified = seconds;
-            next = node.parent;
+            next = self.parent(id);
         }
     }
 
     /// Adds a file just like one in another tree.
     pub fn copy_file(&mut self, parent: FolderId, from: &Self, file: NodeId) {
         let copy = self.add_file(parent, from.name(file), from.size(file));
-        self.set_modified(copy, from.nodes[file.0].modified);
+        self.set_modified(copy, from.nodes[file.index()].modified);
     }
 
     /// Takes away a file, or a folder and everything in it. The root stays.
@@ -133,53 +186,58 @@ impl Tree {
         let Some(parent) = self.parent(id).filter(|_| !self.is_gone(id)) else {
             return;
         };
-        let (size, files) = (self.size(id), self.nodes[id.0].files);
+        let (size, files) = (self.size(id), self.nodes[id.index()].files);
         let mut going = vec![id];
-        while let Some(node) = going.pop() {
-            let node = &mut self.nodes[node.0];
-            node.is_gone = true;
-            going.append(&mut node.children);
+        while let Some(gone) = going.pop() {
+            let node = &mut self.nodes[gone.index()];
+            node.flags |= GONE;
+            if node.is(FOLDER) {
+                going.append(&mut self.contents[node.contents as usize]);
+            }
         }
-        self.nodes[parent.0].children.retain(|&child| child != id);
+        let inside = self.nodes[parent.index()].contents as usize;
+        self.contents[inside].retain(|&child| child != id);
         let mut above = Some(parent);
         while let Some(folder) = above {
-            let children = &self.nodes[folder.0].children;
-            let newest = children.iter().map(|child| self.nodes[child.0].modified);
+            let children = self.children(folder).iter();
+            let newest = children.map(|child| self.nodes[child.index()].modified);
             let newest = newest.max().unwrap_or(0);
-            let node = &mut self.nodes[folder.0];
+            let node = &mut self.nodes[folder.index()];
             node.size -= size;
             node.files -= files;
             node.modified = newest;
-            above = node.parent;
             // What is left may be in another order now.
-            self.sort_children(folder);
+            self.sort_contents(self.nodes[folder.index()].contents as usize);
+            above = self.parent(folder);
         }
     }
 
     #[must_use]
     pub fn is_gone(&self, id: NodeId) -> bool {
-        self.nodes[id.0].is_gone
+        self.nodes[id.index()].is(GONE)
     }
 
     /// Puts what is in every folder in order, for when nothing more will be added.
     pub fn sort(&mut self) {
-        for index in 0..self.nodes.len() {
-            self.sort_children(NodeId(index));
+        for folder in 0..self.contents.len() {
+            self.sort_contents(folder);
         }
     }
 
-    fn sort_children(&mut self, folder: NodeId) {
-        let mut children = std::mem::take(&mut self.nodes[folder.0].children);
+    fn sort_contents(&mut self, folder: usize) {
+        let mut children = std::mem::take(&mut self.contents[folder]);
         children.sort_by(|&a, &b| self.largest_first(a, b));
-        self.nodes[folder.0].children = children;
+        self.contents[folder] = children;
     }
 
     /// Equal sizes go by name, so the picture never depends on the order files
     /// were found.
     #[must_use]
     pub fn largest_first(&self, a: NodeId, b: NodeId) -> Ordering {
-        let (a, b) = (&self.nodes[a.0], &self.nodes[b.0]);
-        b.size.cmp(&a.size).then_with(|| a.name.cmp(&b.name))
+        let (size_a, size_b) = (self.size(a), self.size(b));
+        size_b
+            .cmp(&size_a)
+            .then_with(|| self.name(a).cmp(self.name(b)))
     }
 
     #[must_use]
@@ -190,14 +248,14 @@ impl Tree {
     /// How many files are in a folder, at any depth. A file counts as one.
     #[must_use]
     pub fn files_in(&self, id: NodeId) -> u64 {
-        self.nodes[id.0].files.into()
+        self.nodes[id.index()].files.into()
     }
 
     /// When a file was last changed, or the newest file in a folder, in seconds
     /// since 1970. `None` if it isn't known.
     #[must_use]
     pub fn modified(&self, id: NodeId) -> Option<u64> {
-        Some(self.nodes[id.0].modified).filter(|&seconds| seconds > 0)
+        Some(self.nodes[id.index()].modified).filter(|&seconds| seconds > 0)
     }
 
     #[must_use]
@@ -207,23 +265,26 @@ impl Tree {
 
     #[must_use]
     pub fn name(&self, id: NodeId) -> &OsStr {
-        &self.nodes[id.0].name
+        let start = self.nodes[id.index()].name;
+        let next = self.nodes.get(id.index() + 1);
+        let end = next.map_or(self.names.len(), |next| next.name);
+        OsStr::from_bytes(&self.names[start..end])
     }
 
     /// Bytes on disk; for a folder, everything inside it.
     #[must_use]
     pub fn size(&self, id: NodeId) -> u64 {
-        self.nodes[id.0].size
+        self.nodes[id.index()].size
     }
 
     #[must_use]
     pub fn is_folder(&self, id: NodeId) -> bool {
-        self.nodes[id.0].is_folder
+        self.nodes[id.index()].is(FOLDER)
     }
 
     #[must_use]
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
-        self.nodes[id.0].parent
+        (id != self.root()).then(|| NodeId(self.nodes[id.index()].parent))
     }
 
     /// The node as a folder to add things to, if it is one.
@@ -236,7 +297,11 @@ impl Tree {
     /// sorted, and until then in the order it was found.
     #[must_use]
     pub fn children(&self, id: NodeId) -> &[NodeId] {
-        &self.nodes[id.0].children
+        let node = &self.nodes[id.index()];
+        match node.is(FOLDER) {
+            true => &self.contents[node.contents as usize],
+            false => &[],
+        }
     }
 
     /// Where a node is on the disk. The root is named by its full path.
@@ -280,12 +345,12 @@ impl Tree {
     #[must_use]
     pub fn at(&self, index: usize) -> NodeId {
         debug_assert!(index < self.nodes.len());
-        NodeId(index)
+        NodeId(place(index))
     }
 
     /// Everything, in the order it was found: a folder before what is in it.
     pub fn nodes(&self) -> impl Iterator<Item = NodeId> {
-        let all = (0..self.nodes.len()).map(NodeId);
+        let all = (0..self.nodes.len()).map(|index| NodeId(place(index)));
         all.filter(|&id| !self.is_gone(id))
     }
 
@@ -354,5 +419,16 @@ impl SharedTree {
     #[must_use]
     pub fn is_stopped(&self) -> bool {
         self.is_stopped.load(Atomic::Relaxed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Node;
+
+    #[test]
+    fn a_node_stays_small() {
+        // A scan of a whole drive holds millions of them.
+        assert_eq!(size_of::<Node>(), 40);
     }
 }

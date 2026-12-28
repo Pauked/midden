@@ -94,3 +94,38 @@ fn removing_a_folder_takes_its_size_files_and_date_from_those_above() {
     tree.remove(tree.root());
     assert_eq!(tree.size(tree.root()), 400);
 }
+
+#[test]
+fn names_come_back_exactly_as_they_were_added() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut tree = Tree::new("/disk");
+    let long = "l".repeat(765);
+    let odd = OsStr::from_bytes(b"not \xff utf-8");
+    let folder = tree.add_folder(tree.top(), "folder");
+    let gone = tree.add_file(folder, "gone", 1);
+    let after = tree.add_file(tree.top(), &long, 2);
+    let empty = tree.add_file(folder, "", 3);
+    let last = tree.add_file(tree.top(), odd, 4);
+    tree.remove(gone);
+    tree.sort();
+
+    assert_eq!(tree.name(tree.root()), "/disk");
+    assert_eq!(tree.name(folder.node()), "folder");
+    assert_eq!(tree.name(after), long.as_str());
+    assert_eq!(tree.name(empty), "");
+    assert_eq!(tree.name(last), odd);
+    assert_eq!(tree.children(after), []);
+    assert_eq!(tree.children(folder.node()), [empty]);
+}
+
+#[test]
+fn a_tree_says_when_it_is_full() {
+    let mut tree = Tree::with_limit("disk", 3);
+    let folder = tree.add_folder(tree.top(), "folder");
+    assert!(tree.has_room());
+    tree.add_file(folder, "file", 5);
+    assert!(!tree.has_room());
+    assert!(Tree::new("disk").has_room());
+}

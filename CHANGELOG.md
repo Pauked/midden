@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.23
+
+### Changed
+
+- A scan takes about half the memory it did: a scan of a whole drive of 2.4 million files ends at about 270 to 400 MB, where it used to take 545 MB. Nothing works differently
+
+### Fixed
+
+- A scan of more than about 4.3 billion files and folders stops there, says so and shows what it found. Past that, sizes and counts would have gone wrong without a word
+
 ## 0.0.22
 
 ### Added
