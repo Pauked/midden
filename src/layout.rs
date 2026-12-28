@@ -82,8 +82,12 @@ pub enum Content {
     Folder(NodeId),
     /// Part of the disk that is not a file or folder.
     Rest(Rest),
-    /// One or more items with no room to show them separately, and the largest.
-    TooSmall(NodeId),
+    /// One or more items with no room to show them separately.
+    TooSmall {
+        largest: NodeId,
+        /// Whether a search found any of them, or anything inside them.
+        has_found: bool,
+    },
 }
 
 impl Content {
@@ -91,7 +95,7 @@ impl Content {
     pub fn node(self) -> Option<NodeId> {
         match self {
             Self::File(node) | Self::Folder(node) => Some(node),
-            Self::Rest(_) | Self::TooSmall(_) => None,
+            Self::Rest(_) | Self::TooSmall { .. } => None,
         }
     }
 }
@@ -109,7 +113,7 @@ pub struct Block {
 /// the blocks inside it, so drawing them in order is right.
 #[must_use]
 pub fn classic(tree: &Tree, folder: NodeId, area: Rect, style: &Style) -> Vec<Block> {
-    lay_out(tree, folder, area, style, None)
+    lay_out(tree, folder, area, style, Show::All(None))
 }
 
 /// The same with only what was found, and the folders it is in, each as big as
@@ -122,20 +126,21 @@ pub fn only_found(
     style: &Style,
     found: &Found,
 ) -> Vec<Block> {
-    lay_out(tree, folder, area, style, Some(found))
+    lay_out(tree, folder, area, style, Show::Only(found))
 }
 
-fn lay_out(
-    tree: &Tree,
-    folder: NodeId,
-    area: Rect,
-    style: &Style,
-    only: Option<&Found>,
-) -> Vec<Block> {
+#[derive(Clone, Copy)]
+enum Show<'a> {
+    /// Everything, with a note of where there is something that was found.
+    All(Option<&'a Found>),
+    Only(&'a Found),
+}
+
+fn lay_out(tree: &Tree, folder: NodeId, area: Rect, style: &Style, show: Show<'_>) -> Vec<Block> {
     let mut layout = Classic {
         tree,
         style,
-        only,
+        show,
         blocks: Vec::new(),
     };
     layout.contents(folder, area, tree.depth(folder));
@@ -143,7 +148,8 @@ fn lay_out(
 }
 
 /// The same for a whole disk, with the rest of it beside the files, so that they
-/// keep their arrangement however full the disk is.
+/// keep their arrangement however full the disk is. `found` is what a search
+/// found, if there is one.
 #[must_use]
 pub fn whole_disk(
     tree: &Tree,
@@ -151,10 +157,11 @@ pub fn whole_disk(
     area: Rect,
     style: &Style,
     rests: &[Rest],
+    found: Option<&Found>,
 ) -> Vec<Block> {
     let size = |rests: &[Rest]| rests.iter().map(|rest| rest.size).sum();
     let (files, mut left) = area.cut(tree.size(folder), size(rests));
-    let mut blocks = classic(tree, folder, files, style);
+    let mut blocks = lay_out(tree, folder, files, style, Show::All(found));
     for (index, &rest) in rests.iter().enumerate() {
         let (rect, after) = left.cut(rest.size, size(&rests[index + 1..]));
         left = after;
@@ -178,15 +185,25 @@ pub fn block_at(blocks: &[Block], x: i32, y: i32) -> Option<&Block> {
 struct Classic<'a> {
     tree: &'a Tree,
     style: &'a Style,
-    only: Option<&'a Found>,
+    show: Show<'a>,
     blocks: Vec<Block>,
 }
 
 impl Classic<'_> {
     fn size(&self, item: NodeId) -> u64 {
-        match self.only {
-            Some(found) => found.size(self.tree, item),
-            None => self.tree.size(item),
+        match self.show {
+            Show::Only(found) => found.size(self.tree, item),
+            Show::All(_) => self.tree.size(item),
+        }
+    }
+
+    fn has_found(&self, items: &[Item]) -> bool {
+        match self.show {
+            Show::Only(_) => true,
+            Show::All(None) => false,
+            Show::All(Some(found)) => items
+                .iter()
+                .any(|item| found.has(item.node) || found.count_in(item.node) > 0),
         }
     }
 
@@ -216,7 +233,10 @@ impl Classic<'_> {
             self.blocks.push(Block {
                 rect: area,
                 depth,
-                content: Content::TooSmall(largest.node),
+                content: Content::TooSmall {
+                    largest: largest.node,
+                    has_found: self.has_found(items),
+                },
             });
             return;
         }

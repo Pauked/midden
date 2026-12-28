@@ -1,3 +1,6 @@
+use std::sync::atomic::AtomicBool;
+
+use midden::find::{Found, Pattern};
 use midden::layout::{Block, Content, Rect, Rest, RestKind, Style, block_at, classic, whole_disk};
 use midden::tree::Tree;
 
@@ -93,7 +96,34 @@ fn items_without_room_share_one_block() {
     let blocks = lay_out(&tree, rect(0, 0, 100, 100));
     assert_eq!(rects(&blocks), [rect(0, 0, 100, 98), rect(0, 98, 100, 2)]);
     let largest = tree.children(tree.root())[1];
-    assert_eq!(blocks[1].content, Content::TooSmall(largest));
+    let content = Content::TooSmall {
+        largest,
+        has_found: false,
+    };
+    assert_eq!(blocks[1].content, content);
+}
+
+#[test]
+fn a_shared_block_knows_whether_anything_in_it_was_found() -> Result<(), &'static str> {
+    // The film is on the disk either way, but only once in the shared block,
+    // where it is not the largest.
+    for (large, small, is_there) in [("film.mkv", "notes", false), ("notes", "film.mkv", true)] {
+        let mut tree = files(&[10, 5]);
+        tree.add_file(tree.top(), large, 1000);
+        let folder = tree.add_folder(tree.top(), "folder");
+        tree.add_file(folder, small, 5);
+        tree.sort();
+        let pattern = Pattern::new(".mkv").ok_or("no pattern")?;
+        let found = Found::look(&tree, &pattern, &AtomicBool::new(false)).ok_or("it stopped")?;
+        let area = rect(0, 0, 100, 100);
+        let blocks = whole_disk(&tree, tree.root(), area, &Style::CLASSIC, &[], Some(&found));
+        let shared = blocks.iter().find_map(|block| match block.content {
+            Content::TooSmall { has_found, .. } => Some(has_found),
+            _ => None,
+        });
+        assert_eq!(shared, Some(is_there));
+    }
+    Ok(())
 }
 
 #[test]
@@ -185,7 +215,7 @@ fn the_rest_of_the_disk_goes_beside_the_files_in_proportion() {
             size: 500,
         },
     ];
-    let blocks = whole_disk(&tree, tree.root(), area, &Style::CLASSIC, &rests);
+    let blocks = whole_disk(&tree, tree.root(), area, &Style::CLASSIC, &rests, None);
     let files_area = rect(0, 0, 400, 500);
     let files = classic(&tree, tree.root(), files_area, &Style::CLASSIC);
     let (in_files, beside) = blocks.split_at(files.len());
@@ -211,6 +241,6 @@ fn a_full_disk_leaves_no_block_for_the_rest() {
         kind: RestKind::Free,
         size: 0,
     }];
-    let blocks = whole_disk(&tree, tree.root(), area, &Style::CLASSIC, &rests);
+    let blocks = whole_disk(&tree, tree.root(), area, &Style::CLASSIC, &rests, None);
     assert_eq!(blocks, classic(&tree, tree.root(), area, &Style::CLASSIC));
 }

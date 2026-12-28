@@ -19,7 +19,7 @@ use crate::tree::{NodeId, Tree};
 pub(super) struct LaidOut {
     pub(super) folder: NodeId,
     pub(super) shows_rest: bool,
-    /// Of the search, if only what was found is shown.
+    /// Of the search, if there is one.
     pub(super) version: Option<u64>,
     pub(super) area: Rect,
     pub(super) style: Style,
@@ -102,7 +102,7 @@ impl Window {
     fn lay_out(&mut self, tree: &Tree, area: Rect, style: Style, rests: &[Rest], time: f64) {
         let folder = self.view.folder();
         let only = self.search.only();
-        let version = only.map(|_| self.search.version());
+        let version = self.search.found().map(|_| self.search.version());
         let is_current = self.laid_out.as_ref().is_some_and(|laid_out| {
             let is_due = laid_out.blocks.is_empty() || time - laid_out.time >= REDRAW_EVERY;
             laid_out.folder == folder
@@ -120,7 +120,10 @@ impl Window {
                 style,
                 blocks: match only {
                     Some(found) => layout::only_found(tree, folder, area, &style, found),
-                    None => layout::whole_disk(tree, folder, area, &style, rests),
+                    None => {
+                        let found = self.search.found();
+                        layout::whole_disk(tree, folder, area, &style, rests, found)
+                    }
                 },
                 version,
                 time,

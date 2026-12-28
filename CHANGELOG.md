@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.21
+
+### Fixed
+
+- During a search, a block of items too small to show one by one is only lit if something in it was found. It used to be half lit if anything in the folder around it was
+
 ## 0.0.20
 
 ### Changed

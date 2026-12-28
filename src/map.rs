@@ -35,17 +35,16 @@ const HALF_FADED: f32 = 0.55;
 const BEHIND: Color32 = Color32::from_rgb(34, 34, 38);
 
 impl Emphasis<'_> {
-    fn fading(self, tree: &Tree, content: Content) -> f32 {
+    fn fading(self, content: Content) -> f32 {
         let Self::Among(found) = self else {
             return 0.0;
         };
         let holds = |node| found.count_in(node) > 0;
         match content {
             Content::File(node) | Content::Folder(node) if found.has(node) => 0.0,
-            Content::TooSmall(largest) if found.has(largest) => 0.0,
+            Content::TooSmall { largest, .. } if found.has(largest) => 0.0,
             Content::Folder(node) if holds(node) => HALF_FADED,
-            // It may be any of them, as only the largest is known.
-            Content::TooSmall(largest) if tree.parent(largest).is_some_and(holds) => HALF_FADED,
+            Content::TooSmall { has_found, .. } if has_found => HALF_FADED,
             _ => FADED,
         }
     }
@@ -110,7 +109,7 @@ pub fn paint(
         let (colour, text) = match block.content {
             Content::Rest(rest) if rest.kind == RestKind::Free => (FREE, Color32::WHITE),
             Content::Rest(_) => (NOT_FOUND, Color32::WHITE),
-            Content::TooSmall(largest) => (
+            Content::TooSmall { largest, .. } => (
                 colour::of_several(tree, emphasis.largest(tree, largest, by), block.depth, by),
                 Color32::BLACK,
             ),
@@ -118,7 +117,7 @@ pub fn paint(
                 (colour::of(tree, node, block.depth, by), Color32::BLACK)
             }
         };
-        let fading = emphasis.fading(tree, block.content);
+        let fading = emphasis.fading(block.content);
         let colour = colour.lerp_to_gamma(BEHIND, fading);
         let text = match fading {
             0.0 => text,
@@ -163,7 +162,7 @@ fn paint_label(painter: &Painter, rect: Rect, tree: &Tree, block: &Block, colour
             (tree.name(node).to_string_lossy(), tree.size(node))
         }
         Content::Rest(rest) => (rest::name(rest.kind).into(), rest.size),
-        Content::TooSmall(_) => return,
+        Content::TooSmall { .. } => return,
     };
     let painter = painter.with_clip_rect(rect.shrink(1.0).intersect(painter.clip_rect()));
     let galley = painter.layout_no_wrap(name.into_owned(), FONT, colour);

@@ -48,7 +48,7 @@ fn beside(tree: &Tree, blocks: &[Block], node: NodeId, direction: Direction) -> 
 fn named(blocks: &[Block]) -> impl Iterator<Item = (NodeId, Rect)> {
     blocks.iter().filter_map(|block| match block.content {
         Content::File(node) | Content::Folder(node) => Some((node, block.rect)),
-        Content::Rest(_) | Content::TooSmall(_) => None,
+        Content::Rest(_) | Content::TooSmall { .. } => None,
     })
 }
 
