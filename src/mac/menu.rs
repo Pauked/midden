@@ -27,6 +27,7 @@ const FILE: &[Entry] = &[
     Some(("Quick Look", Command::QuickLook)),
     None,
     Some(("Scan Again", Command::Refresh)),
+    Some(("Stop Scanning", Command::Stop)),
     Some(("Reveal in Finder", Command::Reveal)),
     Some(("Copy Path", Command::CopyPath)),
     Some(("Add or Remove Favourite", Command::ToggleFavourite)),

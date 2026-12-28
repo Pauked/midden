@@ -11,12 +11,16 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::changes::Changes;
+use crate::changes_file;
 use crate::disk::Space;
 use crate::tree::{FolderId, SharedTree, Tree};
 
 /// Change the number when the layout of the file changes.
 const MAGIC: &[u8] = b"midden scan 3\n";
 const EXTENSION: &str = "scan";
+/// What had changed since the scan before, in a file beside it.
+const CHANGES: &str = "changes";
 /// How many folders to remember. A drive with millions of files takes hundreds
 /// of megabytes.
 const MOST: usize = 10;
@@ -79,22 +83,29 @@ impl Cache {
         let (Some(folder), Some(file)) = (&self.0, self.file(&root)) else {
             return Ok(());
         };
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)?;
-        // Written beside it and moved into place, so a crash can't leave half.
-        let unfinished = file.with_extension("new");
-        let mut writer = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&unfinished)?;
-        writer.write_all(&bytes)?;
-        writer.set_modified(time)?;
-        fs::rename(&unfinished, &file)?;
+        write(folder, &file, &bytes, time)?;
         forget_oldest(folder)
+    }
+
+    /// Keeps what had changed by the scan of `root` finished at `time`.
+    pub fn save_changes(&self, root: &Path, changes: &Changes, time: SystemTime) -> io::Result<()> {
+        let (Some(folder), Some(file)) = (&self.0, self.file(root)) else {
+            return Ok(());
+        };
+        let bytes = changes_file::encode(changes)?;
+        write(folder, &file.with_extension(CHANGES), &bytes, time)
+    }
+
+    /// What had changed by the last scan of a folder. `None` if that isn't known.
+    #[must_use]
+    pub fn load_changes(&self, root: &Path) -> Option<Changes> {
+        let file = self.file(root)?.with_extension(CHANGES);
+        let time = fs::metadata(&file).ok()?.modified().ok()?;
+        // They go with one scan, and there may have been another since.
+        if self.saved_at(root)? != time {
+            return None;
+        }
+        changes_file::decode(&fs::read(file).ok()?)
     }
 
     /// How many scans are kept, and how many bytes they take up.
@@ -102,14 +113,17 @@ impl Cache {
     pub fn usage(&self) -> (usize, u64) {
         let scans = self.0.as_deref().and_then(|folder| scans(folder).ok());
         let scans = scans.unwrap_or_default();
-        let sizes = scans.iter().filter_map(|path| fs::metadata(path).ok());
+        let files = scans
+            .iter()
+            .flat_map(|scan| [scan.clone(), scan.with_extension(CHANGES)]);
+        let sizes = files.filter_map(|path| fs::metadata(path).ok());
         (scans.len(), sizes.map(|file| file.len()).sum())
     }
 
     /// Forgets every scan.
     pub fn clear(&self) -> io::Result<()> {
         match &self.0 {
-            Some(folder) => scans(folder)?.iter().try_for_each(fs::remove_file),
+            Some(folder) => scans(folder)?.iter().try_for_each(|scan| forget(scan)),
             None => Ok(()),
         }
     }
@@ -137,7 +151,35 @@ fn forget_oldest(folder: &Path) -> io::Result<()> {
     scans
         .iter()
         .take(extra)
-        .try_for_each(|(_, path)| fs::remove_file(path))
+        .try_for_each(|(_, path)| forget(path))
+}
+
+/// Removes a scan, and the changes that go with it.
+fn forget(scan: &Path) -> io::Result<()> {
+    match fs::remove_file(scan.with_extension(CHANGES)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => fs::remove_file(scan),
+    }
+}
+
+/// Only the user can read it, and its date is `time`.
+fn write(folder: &Path, file: &Path, bytes: &[u8], time: SystemTime) -> io::Result<()> {
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)?;
+    // Written beside it and moved into place, so a crash can't leave half.
+    let mut unfinished = file.as_os_str().to_owned();
+    unfinished.push(".new");
+    let mut writer = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&unfinished)?;
+    writer.write_all(bytes)?;
+    writer.set_modified(time)?;
+    fs::rename(&unfinished, file)
 }
 
 /// The tree in the order it was found, so a folder comes before what is in it.
@@ -214,7 +256,7 @@ fn decode(bytes: &[u8]) -> Option<(Tree, usize, Option<Space>)> {
     Some((tree, usize::try_from(unreadable).ok()?, space))
 }
 
-fn take<const N: usize>(rest: &mut &[u8]) -> Option<[u8; N]> {
+pub fn take<const N: usize>(rest: &mut &[u8]) -> Option<[u8; N]> {
     let (first, after) = rest.split_first_chunk::<N>()?;
     *rest = after;
     Some(*first)

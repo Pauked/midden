@@ -11,18 +11,21 @@ use std::path::Path;
 
 /// Room for about a thousand files in each call.
 const BUFFER_SIZE: usize = 128 * 1024;
+/// How much of a very full folder to read before handing that over. Most folders
+/// are far smaller, and are handed over once.
+pub const PART: usize = 10_000;
 /// Missing from `libc`; from `<sys/attr.h>`.
 const ATTR_CMN_ERROR: u32 = 0x2000_0000;
 /// `VDIR` from `<sys/vnode.h>`.
 const TYPE_FOLDER: u32 = 2;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub struct Entry {
     pub name: OsString,
     pub kind: Kind,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Folder,
     /// Anything else, including a symbolic link itself.
@@ -37,8 +40,10 @@ pub enum Kind {
     Unreadable,
 }
 
+/// The end of a folder.
 #[derive(Debug)]
 pub struct Listing {
+    /// All of them, or those since the last part.
     pub entries: Vec<Entry>,
     /// The listing stopped early, so some entries are missing.
     pub is_partial: bool,
@@ -61,8 +66,9 @@ impl Folder {
         Ok(self.0.metadata()?.dev())
     }
 
-    /// `buffer` is kept by the caller so it can be used again.
-    pub fn list(&self, buffer: &mut Buffer) -> Listing {
+    /// `buffer` is kept by the caller so it can be used again. A very full folder
+    /// is given to `hand_over` in parts as it is read, and the rest returned.
+    pub fn list(&self, buffer: &mut Buffer, mut hand_over: impl FnMut(Vec<Entry>)) -> Listing {
         let mut entries = Vec::new();
         loop {
             match self.next_batch(buffer) {
@@ -76,6 +82,9 @@ impl Folder {
                     let before = entries.len();
                     entries.extend(Records(&buffer.0).take(count).map_while(parse));
                     if entries.len() - before == count {
+                        if entries.len() >= PART {
+                            hand_over(std::mem::take(&mut entries));
+                        }
                         continue;
                     }
                 }

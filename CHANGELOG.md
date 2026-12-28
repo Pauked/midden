@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.18
+
+### Added
+
+- **Details above the list**, in Settings: the size, share, number of files and date of whatever you point at or go to with the arrow keys stay in sight there, and are about the folder on show the rest of the time. The popup at the pointer has its own setting, so you can have either or both
+- A scan of a whole drive says how many of its files and folders it has got through, such as "2,756,930 of about 13 million items", and about how long is left. Refreshing says so for a folder too, going by the last scan
+- **Changes**, above the list after a refresh: what is new, gone, bigger or smaller since the scan before, in the folder on show and everything below it, largest first, and what it all comes to. A folder with many small changes is listed as one. Something that was only moved or renamed is left out. midden keeps just the differences, not the old scan
+- **Stop**, beside the count at the bottom, or `Command-.`. Stopping a refresh leaves the map as it was, and stopping a first scan goes back to the start screen
+
+### Fixed
+
+- A folder with a very large number of files is added to the map as it is read. Until now the scan seemed to stop until all of it was in
+
 ## 0.0.17
 
 ### Added

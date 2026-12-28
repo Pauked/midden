@@ -11,6 +11,7 @@ Global rules in `~/.claude/CLAUDE.md` apply. Brief: `project/BRIEF.md` (gitignor
 - `App` moves between screens; `Session` is one folder's scan (new, saved or being refreshed) and `Window` draws it. What comes from the Mac is in `Mac`, so tests can stand in for it. Only the settings file and the saved scans are ever written, and only `Mac::trash` ever moves anything.
 - Nothing is deleted. Something goes to the Trash only through `Session::trash_problem` (the rules are in `mac/protected`), checked before asking and again after. A new rule needs a line in its tests.
 - Changing what a saved scan holds means a new number in its `MAGIC`, so old files are ignored.
+- `changes` compares two scans when a refresh ends, while both are in memory, and only the differences are saved. It stays pure too; `changes_file` writes it.
 - During a scan, the scanner and the window share one tree (`SharedTree`). Hold its lock briefly, use `read` unless changing it, never call `read` twice on one thread, and don't rely on the order of `children` until the scan has sorted it.
 - `find` works out what matches for every folder in one look, off the main thread (`search`). Anything that takes more than a few milliseconds on a disk of millions of files belongs there too, as speed is the point of midden.
 - When what the app does changes, `help` has to say so as well as the README. A test tries its search examples.

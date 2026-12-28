@@ -21,10 +21,12 @@ Nothing is scanned until you pick it, and it is only ever read.
 | Do | To |
 |---|---|
 | Click a drive or favourite, or drop a folder on the window | Scan it |
-| Point at a block or a row in the list | See its path and size at the bottom. Rest there for its share, files and date |
+| Point at a block or a row in the list | See its path and size at the bottom. Rest there for its share, files and date, or tick **Details above the list** in Settings to keep those in sight |
 | Click | Select it |
 | Double-click a folder | Show that folder on its own |
 | Pick **Biggest Files** above the list | See the 100 largest files in the folder on show, at any depth. Double-click one to go to its folder |
+| Pick **Changes** above the list, after a refresh | See what is new, gone, bigger or smaller since the scan before, at any depth. A folder with many small changes is listed as one: open it to see them. Anything only moved or renamed is left out |
+| Click **Stop** at the bottom | Stop scanning. After a refresh the old map stays |
 | Click **Find** and type part of a name, or endings like `.mkv .mp4` | See what matches in the folder on show, and how much space it takes up. Every word must be in the name, and any one of the endings will do. A folder that matches counts in full |
 | Use `*` for anything and `?` for one character | Say how the whole name goes: `film*.mkv` starts with "film" and ends with ".mkv", `film*` just starts with it. Put a name with spaces in quotes: `"my film*.mkv"` |
 | Click **Recent** beside it | Search for something again, or clear the list. The last 20 that found anything are kept |
@@ -46,6 +48,7 @@ Nothing is scanned until you pick it, and it is only ever read.
 | `Shift-Command-Up` | Go to the top of the scan |
 | `Command-[`, `Command-]` | Go back or forward |
 | `Command-R` | Scan again |
+| `Command-.` | Stop scanning |
 | `Shift-Command-R` | Reveal what is selected in the Finder |
 | `Space` or `Command-Y` | Take a Quick Look at what is selected |
 | `Option-Command-C` | Copy the path of what is selected |
@@ -78,6 +81,10 @@ Sizes are the space used on disk. A file with several hard links is counted
 once, links are not followed, and other disks mounted inside the folder are
 left out. Copies that share space on APFS are each counted in full.
 
+During a scan of a whole drive, the bottom line says how many of its files and
+folders have been read, out of about how many macOS says there are, and about how
+long is left. A refresh goes by the last scan instead.
+
 A whole drive also shows its free space, and "Not in this scan": space in use
 that the scan didn't find. That is snapshots, other volumes that share the disk,
 and folders midden may not read. Full Disk Access, in System Settings under
@@ -93,7 +100,8 @@ opens where it was last time, at the same size, which macOS keeps with the app's
 preferences.
 
 The latest scan of each of the last ten folders is kept in
-`~/Library/Caches/midden`, to show again without waiting. These files hold the
+`~/Library/Caches/midden`, to show again without waiting, with what had changed
+since the one before. These files hold the
 names of your files, so only you can read them. They can be deleted at any time.
 
 If something looks wrong, **Help > Show Log in Finder** finds

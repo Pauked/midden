@@ -100,6 +100,10 @@ impl Disk for FilmDisk {
         DemoDisk.space(root)
     }
 
+    fn items(&self, root: &Path) -> Option<u64> {
+        DemoDisk.items(root)
+    }
+
     fn apps_for(&self, file: &Path) -> Vec<PathBuf> {
         DemoDisk.apps_for(file)
     }

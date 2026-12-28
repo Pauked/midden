@@ -1,9 +1,10 @@
-//! What is said about a file or folder when the pointer rests on it.
+//! What is said about a file or folder: beside the pointer when that rests on it,
+//! and above the list.
 
 use std::path::Path;
 use std::time::SystemTime;
 
-use eframe::egui::{Response, Ui};
+use eframe::egui::{Label, Response, RichText, TextStyle, Ui};
 
 use crate::date;
 use crate::size;
@@ -21,6 +22,29 @@ fn draw(ui: &mut Ui, tree: &Tree, node: NodeId, now: SystemTime) {
     for line in lines(tree, node, now) {
         ui.label(line);
     }
+}
+
+/// The most there is to say: the name and what [`lines`] gives for a folder.
+const MOST_LINES: f32 = 4.0;
+
+/// Always as tall, whatever there is to say, so that the list stays where it is.
+/// `name` is what to call the folder that was scanned.
+pub fn above_list(ui: &mut Ui, tree: &Tree, node: NodeId, name: &str, now: SystemTime) {
+    let line = ui.text_style_height(&TextStyle::Body) + ui.spacing().item_spacing.y;
+    let height = MOST_LINES * line;
+    let own_name = tree.name(node).to_string_lossy();
+    let name = match tree.parent(node) {
+        Some(_) => &*own_name,
+        None => name,
+    };
+    ui.vertical(|ui| {
+        ui.set_min_height(height);
+        ui.add(Label::new(RichText::new(name).strong()).truncate());
+        for line in lines(tree, node, now) {
+            ui.add(Label::new(line).truncate());
+        }
+    });
+    ui.separator();
 }
 
 fn lines(tree: &Tree, node: NodeId, now: SystemTime) -> Vec<String> {

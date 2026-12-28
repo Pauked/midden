@@ -1,6 +1,6 @@
 //! The settings window.
 
-use eframe::egui::{Id, Modal, Ui};
+use eframe::egui::{Checkbox, Id, Modal, Ui};
 
 use crate::colour::ColourBy;
 use crate::settings::{Appearance, Settings};
@@ -39,9 +39,13 @@ pub fn draw(ui: &Ui, settings: &mut Settings, scans: (usize, u64)) -> Option<Pic
             &mut settings.shows_whole_disk,
             "Free space, on a whole drive",
         );
-        ui.checkbox(
-            &mut settings.shows_details,
-            "Details of what the pointer rests on",
+        ui.checkbox(&mut settings.shows_details, "Details at the pointer");
+        ui.add_enabled(
+            settings.shows_list,
+            Checkbox::new(
+                &mut settings.shows_details_in_list,
+                "Details above the list",
+            ),
         );
         ui.add_space(6.0);
         ui.strong("Saved scans");

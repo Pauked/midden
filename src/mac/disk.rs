@@ -57,6 +57,10 @@ impl Disk for MacDisk {
         disk::space(&volumes::drives(), root)
     }
 
+    fn items(&self, root: &Path) -> Option<u64> {
+        volumes::items(root)
+    }
+
     fn apps_for(&self, file: &Path) -> Vec<PathBuf> {
         apps::that_open(file)
     }

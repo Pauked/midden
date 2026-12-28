@@ -5,6 +5,7 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
+use midden::mac::bulk::{Buffer, Folder, PART};
 use midden::scan::{self, ScanError};
 use midden::tree::{NodeId, SharedTree, Tree};
 use tempfile::tempdir;
@@ -127,6 +128,29 @@ fn finds_every_file_in_a_very_full_folder() -> TestResult {
         .collect();
     assert_eq!(names.len(), 3000);
     assert!(names.contains(OsStr::new(&format!("{:0>200}", 2999))));
+    Ok(())
+}
+
+#[test]
+fn a_very_full_folder_is_handed_over_in_parts_with_nothing_missed() -> TestResult {
+    let disk = tempdir()?;
+    // Links to one file, which are much quicker to make.
+    let file = disk.path().join("0");
+    fs::write(&file, "x")?;
+    let count = PART * 2 + 5;
+    for number in 1..count {
+        symlink(&file, disk.path().join(number.to_string()))?;
+    }
+    let mut parts = Vec::new();
+    let end = Folder::open(disk.path())?.list(&mut Buffer::default(), |part| parts.push(part));
+    assert!(!end.is_partial);
+    assert!(!parts.is_empty());
+    let names: HashSet<_> = parts.iter().flatten().chain(&end.entries).collect();
+    assert_eq!(names.len(), count);
+
+    let scan = scan(disk.path())?;
+    assert_eq!(scan.tree.files(), count as u64);
+    assert!(scan.unreadable.is_empty());
     Ok(())
 }
 

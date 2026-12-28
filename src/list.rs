@@ -5,16 +5,18 @@ use std::collections::HashSet;
 use std::time::SystemTime;
 
 use eframe::egui::{
-    Align2, Color32, FontId, Id, Rect, Response, ScrollArea, Sense, Shape, TextStyle, TextWrapMode,
-    Ui, WidgetInfo, WidgetText, accesskit::Role, pos2, vec2,
+    Color32, Id, Rect, Response, ScrollArea, Sense, Ui, WidgetInfo, accesskit::Role, pos2, vec2,
 };
 
 use crate::biggest;
+use crate::changes::Changes;
+use crate::changes_list::{self, Row};
 use crate::colour;
 use crate::details;
 use crate::disk::Disk;
 use crate::find::Found;
 use crate::item_menu;
+use crate::row::{self, ROW_HEIGHT, TALL_ROW_HEIGHT, Text};
 use crate::search::Search;
 use crate::settings::{Listed, Settings};
 use crate::size;
@@ -23,13 +25,8 @@ use crate::tree::{NodeId, Tree};
 use crate::view::View;
 use crate::window::{News, REDRAW_EVERY, Wish};
 
-const ROW_HEIGHT: f32 = 20.0;
-/// With a second line, for the folder a file is in.
-const TALL_ROW_HEIGHT: f32 = 36.0;
 const MOST_BIGGEST: usize = 100;
 const MOST_FOUND: usize = 1000;
-/// Room for the triangle that marks a folder.
-const MARK_WIDTH: f32 = 16.0;
 
 #[derive(Default)]
 pub struct List {
@@ -46,6 +43,7 @@ pub struct Of<'a> {
     pub sort: Sort,
     pub is_scanning: bool,
     pub search: &'a Search,
+    pub changes: Option<&'a Changes>,
 }
 
 impl Of<'_> {
@@ -64,6 +62,8 @@ struct Order {
     version: Option<u64>,
     sort: Sort,
     items: Vec<NodeId>,
+    /// What has changed, if that is listed. The items are those still there.
+    changed: Vec<Row>,
     time: f64,
 }
 
@@ -158,6 +158,9 @@ impl List {
     ) -> Pointer {
         let folder = of.view.folder();
         self.put_in_order(ui, tree, of);
+        if of.listed == Listed::Changes {
+            return self.draw_changes(ui, tree, of, settings, news);
+        }
         let items = self.order.as_ref().map_or(&[][..], |order| &order.items);
         let marked = marked(tree, of.view, of.listed);
         let selection = &of.view.selection;
@@ -171,7 +174,7 @@ impl List {
         };
         let row_height = match of.listed {
             Listed::Folder => ROW_HEIGHT,
-            Listed::Biggest | Listed::Found => TALL_ROW_HEIGHT,
+            Listed::Biggest | Listed::Found | Listed::Changes => TALL_ROW_HEIGHT,
         };
         let reveal = std::mem::take(&mut self.reveals_selected)
             .then(|| items.iter().position(|&item| Some(item) == marked))
@@ -219,6 +222,53 @@ impl List {
         pointer
     }
 
+    fn draw_changes(
+        &mut self,
+        ui: &mut Ui,
+        tree: &Tree,
+        of: Of<'_>,
+        settings: &Settings,
+        news: &News,
+    ) -> Pointer {
+        let mut pointer = Pointer::default();
+        let rows = self.order.as_ref().map_or(&[][..], |order| &order.changed);
+        let largest = rows.iter().map(|row| row.grown.unsigned_abs()).max();
+        let selection = &of.view.selection;
+        let reveals = std::mem::take(&mut self.reveals_selected);
+        ScrollArea::vertical()
+            .id_salt((of.view.folder(), of.listed as u8))
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for row in rows {
+                    let size = vec2(ui.available_width(), TALL_ROW_HEIGHT);
+                    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                    let is_marked = row.node.is_some_and(|node| selection.contains(node));
+                    if reveals && row.node.is_some() && row.node == selection.last() {
+                        ui.scroll_to_rect(rect, None);
+                    }
+                    let share =
+                        row.grown.unsigned_abs() as f32 / largest.unwrap_or(1).max(1) as f32;
+                    let several = match selection.is_several() && is_marked {
+                        true => selection.outermost(tree),
+                        false => Vec::new(),
+                    };
+                    let look = Look {
+                        rect,
+                        several: Some(&several),
+                        bar: row.colour(),
+                        share,
+                        is_marked,
+                        place: Some(row.about.clone()),
+                        disk: news.disk,
+                        details: settings.shows_details.then_some(news.now),
+                    };
+                    draw_change(ui, tree, row, &look, &mut pointer);
+                }
+            });
+        pointer
+    }
+
     fn put_in_order(&mut self, ui: &Ui, tree: &Tree, of: Of<'_>) {
         let folder = of.view.folder();
         let time = ui.input(|input| input.time);
@@ -232,22 +282,32 @@ impl List {
                 && !(of.is_scanning && is_due)
         });
         if !is_current {
+            let changed = match of.changes {
+                Some(changes) if of.listed == Listed::Changes => {
+                    changes_list::rows(tree, folder, changes, of.sort)
+                }
+                _ => Vec::new(),
+            };
             // Of the biggest and what is found, only the largest are listed,
             // whatever order they are then in.
             let mut items = match of.listed {
                 Listed::Folder => tree.children(folder).to_vec(),
                 Listed::Biggest => biggest::files(tree, folder, MOST_BIGGEST),
+                Listed::Changes => changed.iter().filter_map(|row| row.node).collect(),
                 Listed::Found => of
                     .found()
                     .map_or_else(Vec::new, |found| found.largest(tree, folder, MOST_FOUND)),
             };
-            of.sort.sort(tree, &mut items);
+            if of.listed != Listed::Changes {
+                of.sort.sort(tree, &mut items);
+            }
             self.order = Some(Order {
                 folder,
                 listed: of.listed,
                 version,
                 sort: of.sort,
                 items,
+                changed,
                 time,
             });
         }
@@ -263,7 +323,7 @@ pub fn marked(tree: &Tree, view: &View, listed: Listed) -> Option<NodeId> {
 fn listed_as(tree: &Tree, folder: NodeId, listed: Listed, node: NodeId) -> Option<NodeId> {
     match listed {
         Listed::Folder => tree.item_holding(folder, node),
-        Listed::Biggest | Listed::Found => Some(node),
+        Listed::Biggest | Listed::Found | Listed::Changes => Some(node),
     }
 }
 
@@ -290,97 +350,69 @@ struct Look<'a> {
 }
 
 fn draw_row(ui: &Ui, tree: &Tree, item: NodeId, look: &Look<'_>, pointer: &mut Pointer) {
-    let rect = look.rect;
-    let response = ui.interact(rect, Id::unique(("row", item)), Sense::click());
     let name = tree.name(item).to_string_lossy();
     let size = size::format(tree.size(item));
-    response.widget_info(|| {
-        WidgetInfo::selected(
-            Role::Button,
-            true,
-            look.is_marked,
-            match &look.place {
-                Some(place) if !place.is_empty() => format!("{name}, {size}, in {place}"),
-                _ => format!("{name}, {size}"),
-            },
-        )
-    });
+    let text = Text {
+        name: &name,
+        size: &size,
+        below: look.place.as_deref(),
+        is_folder: tree.is_folder(item),
+    };
+    let label = match &look.place {
+        Some(place) if !place.is_empty() => format!("{name}, {size}, in {place}"),
+        _ => format!("{name}, {size}"),
+    };
+    let response = ui.interact(look.rect, Id::unique(("row", item)), Sense::click());
+    respond(&response, tree, item, label, look, pointer);
+    paint(ui, &response, &text, look);
+}
+
+/// One that has gone can only be read.
+fn draw_change(ui: &Ui, tree: &Tree, row: &Row, look: &Look<'_>, pointer: &mut Pointer) {
+    let size = size::change(row.grown);
+    let label = format!("{}, {size}, {}", row.name, row.about);
+    let id = Id::unique(("change", &row.name, &row.about));
+    let response = ui.interact(look.rect, id, Sense::click());
+    match row.node {
+        Some(node) => respond(&response, tree, node, label, look, pointer),
+        None => response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &label)),
+    }
+    let text = Text {
+        name: &row.name,
+        size: &size,
+        below: look.place.as_deref(),
+        is_folder: row.is_folder,
+    };
+    paint(ui, &response, &text, look);
+}
+
+fn paint(ui: &Ui, response: &Response, text: &Text<'_>, look: &Look<'_>) {
+    let (is_marked, is_hovered) = (look.is_marked, response.hovered());
+    row::back(ui, look.rect, is_marked, is_hovered, (look.bar, look.share));
+    row::text(ui, look.rect, text, is_marked);
+}
+
+fn respond(
+    response: &Response,
+    tree: &Tree,
+    item: NodeId,
+    label: String,
+    look: &Look<'_>,
+    pointer: &mut Pointer,
+) {
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, look.is_marked, &label));
     if response.hovered() {
         pointer.on = Some(item);
-        pointer.click = Click::of(&response);
+        pointer.click = Click::of(response);
         let is_plain = matches!(pointer.click, Some(Click::Plain));
         pointer.double_clicked = is_plain && response.double_clicked();
     }
-
     if let Some(now) = look.details {
-        details::show(&response, tree, item, now);
+        details::show(response, tree, item, now);
     }
     let nodes = look.several.filter(|several| !several.is_empty());
     let nodes = nodes.unwrap_or(std::slice::from_ref(&item));
-    if let Some(wish) = item_menu::show(&response, tree, nodes, look.disk) {
+    if let Some(wish) = item_menu::show(response, tree, nodes, look.disk) {
         pointer.wish = Some(wish);
-    }
-
-    let visuals = ui.visuals();
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    if look.is_marked {
-        painter.rect_filled(rect, 0.0, visuals.selection.bg_fill);
-    } else if response.hovered() {
-        painter.rect_filled(rect, 0.0, visuals.widgets.hovered.weak_bg_fill);
-    }
-    let bar = rect.shrink2(vec2(0.0, 2.0));
-    painter.rect_filled(
-        bar.with_max_x(bar.left() + bar.width() * look.share.min(1.0)),
-        0.0,
-        look.bar.gamma_multiply(0.35),
-    );
-
-    let colour = if look.is_marked {
-        visuals.strong_text_color()
-    } else {
-        visuals.text_color()
-    };
-    let middle = match look.place {
-        Some(_) => rect.top() + ROW_HEIGHT / 2.0,
-        None => rect.center().y,
-    };
-    if tree.is_folder(item) {
-        let left = rect.left() + 5.0;
-        let triangle = vec![
-            pos2(left, middle - 4.0),
-            pos2(left + 6.0, middle),
-            pos2(left, middle + 4.0),
-        ];
-        painter.add(Shape::convex_polygon(triangle, colour, (0.0, colour)));
-    }
-    let font: FontId = TextStyle::Body.resolve(ui.style());
-    let size_text = painter.text(
-        pos2(rect.right() - 4.0, middle),
-        Align2::RIGHT_CENTER,
-        size,
-        font,
-        colour,
-    );
-    let left = rect.left() + MARK_WIDTH;
-    let galley = WidgetText::from(name.into_owned()).into_galley(
-        ui,
-        Some(TextWrapMode::Truncate),
-        size_text.left() - 8.0 - left,
-        TextStyle::Body,
-    );
-    painter.galley(pos2(left, middle - galley.size().y / 2.0), galley, colour);
-    if let Some(place) = &look.place {
-        let galley = WidgetText::from(place).into_galley(
-            ui,
-            Some(TextWrapMode::Truncate),
-            rect.right() - 4.0 - left,
-            TextStyle::Small,
-        );
-        let colour = if look.is_marked {
-            colour
-        } else {
-            visuals.weak_text_color()
-        };
-        painter.galley(pos2(left, middle + 8.0), galley, colour);
     }
 }

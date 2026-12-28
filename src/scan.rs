@@ -8,10 +8,10 @@ use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
-use crate::system::bulk::{Buffer, Folder, Kind, Listing};
+use crate::system::bulk::{Buffer, Entry, Folder, Kind, Listing};
 use crate::tree::{FolderId, SharedTree};
 
 /// More than this was no faster on an SSD.
@@ -19,7 +19,7 @@ const THREADS: usize = 8;
 /// Folders handed out at once: enough that no thread waits for the next.
 const HANDED_OUT: usize = THREADS * 4;
 /// macOS shows the main disk's files at `/` and again here.
-const SECOND_VIEW: &str = "/System/Volumes/Data";
+pub const SECOND_VIEW: &str = "/System/Volumes/Data";
 
 #[derive(Debug, thiserror::Error)]
 #[error("can't read {path}: {source}")]
@@ -74,9 +74,15 @@ struct Job {
 }
 
 struct Found {
-    job: Job,
-    /// `None` for a folder on another volume, which is left out.
-    listing: io::Result<Option<Listing>>,
+    job: Arc<Job>,
+    what: What,
+}
+
+enum What {
+    /// Some of what is in a very full folder, with more to come.
+    Part(Vec<Entry>),
+    /// The rest. `None` for a folder on another volume, which is left out.
+    End(io::Result<Option<Listing>>),
 }
 
 /// Lists folders until there are no more to come.
@@ -88,16 +94,29 @@ fn work(waiting: &Mutex<Receiver<Job>>, results: &Sender<Found>, volume: u64) {
             .unwrap_or_else(PoisonError::into_inner)
             .recv();
         let Ok(job) = job else { return };
-        let listing = list(&job.path, volume, &mut buffer);
-        if results.send(Found { job, listing }).is_err() {
+        let job = Arc::new(job);
+        let hand_over = |part| {
+            // If nobody is listening, the end can't be sent either.
+            let _ = results.send(Found {
+                job: Arc::clone(&job),
+                what: What::Part(part),
+            });
+        };
+        let what = What::End(list(&job.path, volume, &mut buffer, hand_over));
+        if results.send(Found { job, what }).is_err() {
             return;
         }
     }
 }
 
-fn list(path: &Path, volume: u64, buffer: &mut Buffer) -> io::Result<Option<Listing>> {
+fn list(
+    path: &Path,
+    volume: u64,
+    buffer: &mut Buffer,
+    hand_over: impl FnMut(Vec<Entry>),
+) -> io::Result<Option<Listing>> {
     let folder = Folder::open(path)?;
-    Ok((folder.volume()? == volume).then(|| folder.list(buffer)))
+    Ok((folder.volume()? == volume).then(|| folder.list(buffer, hand_over)))
 }
 
 /// Builds the tree from what the threads find, and tells them where to look next.
@@ -125,12 +144,13 @@ impl Collector<'_> {
         });
         self.hand_out()?;
         while self.waiting > 0 && !self.tree.is_stopped() {
-            let Found { job, listing } = found.recv().map_err(io::Error::other)?;
-            self.waiting -= 1;
-            match listing {
-                Ok(Some(listing)) => self.add(&job, listing),
-                Ok(None) => {}
-                Err(_) => self.unreadable.push(job.path),
+            let Found { job, what } = found.recv().map_err(io::Error::other)?;
+            match what {
+                What::Part(entries) => self.add(&job, entries),
+                What::End(listing) => {
+                    self.waiting -= 1;
+                    self.end(&job, listing);
+                }
             }
             self.hand_out()?;
         }
@@ -150,12 +170,23 @@ impl Collector<'_> {
         Ok(())
     }
 
-    fn add(&mut self, job: &Job, listing: Listing) {
-        if listing.is_partial {
+    fn end(&mut self, job: &Job, listing: io::Result<Option<Listing>>) {
+        let is_all_read = match listing {
+            Ok(Some(listing)) => {
+                self.add(job, listing.entries);
+                !listing.is_partial
+            }
+            Ok(None) => true,
+            Err(_) => false,
+        };
+        if !is_all_read {
             self.unreadable.push(job.path.clone());
         }
+    }
+
+    fn add(&mut self, job: &Job, entries: Vec<Entry>) {
         let mut tree = self.tree.lock();
-        for entry in listing.entries {
+        for entry in entries {
             match entry.kind {
                 Kind::Folder => {
                     let path = job.path.join(&entry.name);

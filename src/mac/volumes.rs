@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 
 use crate::disk::Drive;
+use crate::scan::SECOND_VIEW;
 
 const VOLUMES: &str = "/Volumes";
 
@@ -17,6 +18,26 @@ pub fn drives() -> Vec<Drive> {
     let mut drives: Vec<Drive> = mounted().iter().filter_map(drive).collect();
     drives.sort_by_key(|drive| (drive.path != Path::new("/"), drive.name.to_lowercase()));
     drives
+}
+
+/// How many files and folders macOS says are on the drive at `root`, if one is
+/// there. The main disk's are on two volumes, which a scan sees as one.
+#[must_use]
+pub fn items(root: &Path) -> Option<u64> {
+    let volumes = mounted();
+    let items_at = |path: &Path| {
+        let volume = volumes
+            .iter()
+            .find(|volume| mounted_at(volume).as_deref() == Some(path))?;
+        // Some kinds of drive don't say.
+        Some(volume.f_files.saturating_sub(volume.f_ffree)).filter(|&items| items > 0)
+    };
+    let items = items_at(root)?;
+    let rest = match root == Path::new("/") {
+        true => items_at(Path::new(SECOND_VIEW)).unwrap_or(0),
+        false => 0,
+    };
+    Some(items + rest)
 }
 
 /// Whether the drive a path is on is there, judged without looking at the disk.
@@ -48,11 +69,15 @@ fn mounted() -> Vec<libc::statfs> {
     mounted
 }
 
-fn drive(volume: &libc::statfs) -> Option<Drive> {
+fn mounted_at(volume: &libc::statfs) -> Option<PathBuf> {
     // The bytes are the same whether or not they are signed.
     let path: Vec<u8> = volume.f_mntonname.iter().map(|&c| c as u8).collect();
     let path = CStr::from_bytes_until_nul(&path).ok()?;
-    let path = PathBuf::from(OsStr::from_bytes(path.to_bytes()));
+    Some(PathBuf::from(OsStr::from_bytes(path.to_bytes())))
+}
+
+fn drive(volume: &libc::statfs) -> Option<Drive> {
+    let path = mounted_at(volume)?;
     if !is_listed(&path, volume.f_flags) {
         return None;
     }
@@ -97,7 +122,7 @@ fn main_disk_name() -> Option<String> {
 mod tests {
     use std::path::Path;
 
-    use super::{drives, is_connected, is_listed};
+    use super::{drives, is_connected, is_listed, items};
     use crate::disk::Drive;
 
     #[test]
@@ -106,6 +131,12 @@ mod tests {
         let main = drives.first();
         assert_eq!(main.map(|drive| drive.path.as_path()), Some(Path::new("/")));
         assert!(main.is_some_and(|drive| drive.total > drive.free && drive.free > 0));
+    }
+
+    #[test]
+    fn only_a_whole_drive_has_a_number_of_items() {
+        assert!(items(Path::new("/")).is_some_and(|items| items > 100_000));
+        assert_eq!(items(Path::new("/Users")), None);
     }
 
     #[test]

@@ -9,16 +9,18 @@ use eframe::egui::Ui;
 
 use crate::banner::Banner;
 use crate::cache::{Cache, Saved};
+use crate::changes::Changes;
 use crate::date;
 use crate::disk::{Disk, Space};
 use crate::keys::Command;
+use crate::progress::Progress;
 use crate::scan::ScanError;
 use crate::settings::Settings;
 use crate::size;
 use crate::system::{self, MacDisk};
 use crate::trash::Question;
 use crate::tree::{NodeId, SharedTree, Tree};
-use crate::window::{self, News, Window, Wish};
+use crate::window::{News, Window, Wish};
 use crate::words;
 use tracing::{debug, info, warn};
 
@@ -39,6 +41,8 @@ pub struct Session {
     space: Option<Space>,
     work: Option<Work>,
     saving: Option<JoinHandle<std::io::Result<()>>>,
+    /// Working out what has changed since the scan before.
+    comparing: Option<JoinHandle<Changes>>,
     /// When the scan on show was made, once it is finished.
     scanned_at: Option<SystemTime>,
     is_saved_one: bool,
@@ -54,17 +58,17 @@ pub struct Session {
 /// What is going on in the background.
 enum Work {
     /// Adding to the tree on show.
-    Scan(Worker),
+    Scan(Progress, Worker),
     /// Reading a saved scan. `None` if it was no good.
-    Load(JoinHandle<Option<Saved>>),
+    Load(JoinHandle<Option<(Saved, Option<Changes>)>>),
     /// Making a new tree to take the place of the one on show.
-    Refresh(Arc<SharedTree>, Worker),
+    Refresh(Progress, Arc<SharedTree>, Worker),
 }
 
 impl Work {
     fn is_finished(&self) -> bool {
         match self {
-            Self::Scan(worker) | Self::Refresh(_, worker) => worker.is_finished(),
+            Self::Scan(_, worker) | Self::Refresh(_, _, worker) => worker.is_finished(),
             Self::Load(loader) => loader.is_finished(),
         }
     }
@@ -74,7 +78,7 @@ impl Work {
 impl Drop for Session {
     fn drop(&mut self) {
         self.tree.stop();
-        if let Some(Work::Refresh(tree, _)) = &self.work {
+        if let Some(Work::Refresh(_, tree, _)) = &self.work {
             tree.stop();
         }
     }
@@ -104,7 +108,7 @@ impl Session {
                     ),
                     None => warn!(root = %root.display(), ?took, "the saved scan is no good"),
                 }
-                saved
+                saved.map(|saved| (saved, cache.load_changes(&root)))
             }
         });
         let tree = Arc::new(SharedTree::new(Tree::new(root)));
@@ -112,14 +116,16 @@ impl Session {
     }
 
     fn scan(root: PathBuf, cache: Cache, disk: &'static dyn Disk) -> Self {
+        let progress = Progress::start(disk.items(&root));
         let (tree, worker) = start_scan(disk, root);
-        Self::with(tree, Some(Work::Scan(worker)), cache, disk)
+        Self::with(tree, Some(Work::Scan(progress, worker)), cache, disk)
     }
 
     /// Shows a tree while `worker` adds to it.
     #[must_use]
     pub fn watching(tree: Arc<SharedTree>, worker: Worker) -> Self {
-        Self::with(tree, Some(Work::Scan(worker)), Cache::default(), &MacDisk)
+        let work = Work::Scan(Progress::start(None), worker);
+        Self::with(tree, Some(work), Cache::default(), &MacDisk)
     }
 
     /// Shows a finished tree.
@@ -135,7 +141,7 @@ impl Session {
         cache: Cache,
         disk: &'static dyn Disk,
     ) -> Self {
-        let is_scanning = matches!(work, Some(Work::Scan(_)));
+        let is_scanning = matches!(work, Some(Work::Scan(..)));
         let (root, window) = {
             let tree = tree.lock();
             (tree.path(tree.root()), Window::new(&tree, is_scanning))
@@ -150,6 +156,7 @@ impl Session {
             window,
             work,
             saving: None,
+            comparing: None,
             scanned_at: None,
             is_saved_one: false,
             problem: None,
@@ -186,6 +193,32 @@ impl Session {
     #[must_use]
     pub fn is_saving(&self) -> bool {
         self.saving.is_some()
+    }
+
+    #[must_use]
+    pub fn is_comparing(&self) -> bool {
+        self.comparing.is_some()
+    }
+
+    /// Whether there is a scan or refresh to stop.
+    #[must_use]
+    pub fn can_stop(&self) -> bool {
+        matches!(self.work, Some(Work::Scan(..) | Work::Refresh(..)))
+    }
+
+    /// Stops a refresh, and leaves the map as it was. `false` for a first scan,
+    /// as there is nothing to go back to.
+    pub fn stop_refresh(&mut self) -> bool {
+        let Some(Work::Refresh(_, tree, _)) = &self.work else {
+            return false;
+        };
+        tree.stop();
+        self.work = None;
+        let date = self
+            .scanned_at
+            .map(|time| date::format(time, self.disk.now()));
+        self.notice = date.map(|date| format!("Stopped. This is still the scan from {date}"));
+        true
     }
 
     /// Whether it is still looking for what was typed.
@@ -355,15 +388,17 @@ impl Session {
     pub fn refresh(&mut self) {
         if self.work.is_none() {
             info!(root = %self.root.display(), "refreshing");
+            // There are probably about as many as last time.
+            let progress = Progress::start(Some(self.tree.read().places() as u64));
             let (tree, worker) = start_scan(self.disk, self.root.clone());
-            self.work = Some(Work::Refresh(tree, worker));
+            self.work = Some(Work::Refresh(progress, tree, worker));
             self.problem = None;
         }
     }
 
     pub fn draw(&mut self, ui: &mut Ui, settings: &mut Settings) -> Option<Wish> {
         let news = self.news();
-        let is_scanning = matches!(self.work, Some(Work::Scan(_)));
+        let is_scanning = matches!(self.work, Some(Work::Scan(..)));
         self.window.search.update(ui, &self.tree, is_scanning);
         let wish = self.window.draw(ui, &self.tree.read(), settings, &news);
         let answer = self
@@ -375,7 +410,7 @@ impl Session {
             let paths = question.map(|question| question.paths);
             return paths.filter(|_| answer).map(Wish::Trash);
         }
-        if self.is_scanning() || self.is_saving() {
+        if self.is_scanning() || self.is_saving() || self.is_comparing() {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
         if wish == Some(Wish::Refresh) {
@@ -395,9 +430,9 @@ impl Session {
             }
         });
         let progress = self.work.as_ref().map(|work| match work {
-            Work::Scan(_) => window::found("Scanning", &self.tree.read()),
+            Work::Scan(progress, _) => progress.describe("Scanning", &self.tree.read()),
             Work::Load(_) => "Opening the saved scan".to_owned(),
-            Work::Refresh(tree, _) => window::found("Refreshing", &tree.read()),
+            Work::Refresh(progress, tree, _) => progress.describe("Refreshing", &tree.read()),
         });
         let scanned = self
             .scanned_at
@@ -410,6 +445,7 @@ impl Session {
             now: self.disk.now(),
             scanned: scanned.unwrap_or_default(),
             banner,
+            can_stop: self.can_stop(),
             progress: progress.or_else(|| self.notice.clone()),
             problem: self.problem.clone(),
         }
@@ -423,27 +459,33 @@ impl Session {
         {
             self.show_problem(format!("can't save this scan: {error}"));
         }
+        if let Some(comparing) = self.comparing.take_if(|work| work.is_finished()) {
+            self.window.show_changes(comparing.join().ok());
+        }
         match self.work.take_if(|work| work.is_finished()) {
             None => {}
-            Some(Work::Scan(worker)) => {
+            Some(Work::Scan(_, worker)) => {
                 let unreadable = result(worker)?;
                 self.window.finish(unreadable);
                 self.save();
             }
             Some(Work::Load(loader)) => match loader.join().ok().flatten() {
-                Some(saved) => {
+                Some((saved, changes)) => {
                     self.replace_tree(Arc::new(SharedTree::new(saved.tree)), saved.unreadable);
                     self.scanned_at = Some(saved.time);
                     self.space = saved.space;
                     self.is_saved_one = true;
+                    self.window.show_changes(changes);
                 }
                 None => *self = Self::scan(self.root.clone(), self.cache.clone(), self.disk),
             },
-            Some(Work::Refresh(tree, worker)) => match result(worker) {
+            Some(Work::Refresh(_, tree, worker)) => match result(worker) {
                 Ok(unreadable) => {
+                    let (old, since) = (Arc::clone(&self.tree), self.scanned_at);
                     self.replace_tree(tree, unreadable);
                     self.is_saved_one = false;
                     self.save();
+                    self.compare(old, since);
                 }
                 Err(problem) => self.show_problem(problem),
             },
@@ -465,6 +507,25 @@ impl Session {
         self.space = self.disk.space(&self.root);
         self.trashed = 0;
         self.keep(time);
+    }
+
+    /// Works out what has changed since the scan before, and saves that too.
+    fn compare(&mut self, old: Arc<SharedTree>, since: Option<SystemTime>) {
+        let (Some(since), Some(time)) = (since, self.scanned_at) else {
+            return;
+        };
+        let (new, cache, root) = (
+            Arc::clone(&self.tree),
+            self.cache.clone(),
+            self.root.clone(),
+        );
+        self.comparing = Some(thread::spawn(move || {
+            let start = Instant::now();
+            let changes = Changes::between(&old.read(), &new.read(), since);
+            let saved = cache.save_changes(&root, &changes, time);
+            debug!(is_saved = saved.is_ok(), took = ?start.elapsed(), "compared the scans");
+            changes
+        }));
     }
 
     /// Saves the scan on show, in place of the last one.

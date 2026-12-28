@@ -20,6 +20,8 @@ pub enum Listed {
     Folder,
     /// The largest files in it, at any depth.
     Biggest,
+    /// What has changed in it since the scan before, at any depth.
+    Changes,
     /// What was searched for in it, only for as long as the search.
     #[serde(skip)]
     Found,
@@ -68,8 +70,10 @@ pub struct Settings {
     pub shows_whole_disk: bool,
     pub list_width: u16,
     pub colour_by: ColourBy,
-    /// About what the pointer rests on.
+    /// About what the pointer rests on, beside it.
     pub shows_details: bool,
+    /// The same above the list, where they stay in sight.
+    pub shows_details_in_list: bool,
     pub favourites: Vec<PathBuf>,
     /// What was searched for before.
     pub searches: History,
@@ -86,6 +90,7 @@ impl Default for Settings {
             list_width: 260,
             colour_by: ColourBy::default(),
             shows_details: true,
+            shows_details_in_list: false,
             favourites: Vec::new(),
             searches: History::default(),
         }

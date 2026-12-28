@@ -7,6 +7,8 @@ use std::time::SystemTime;
 use eframe::egui::{self, Sense, Ui, Vec2};
 
 use crate::banner::Banner;
+use crate::changes::Changes;
+use crate::changes_list;
 use crate::colour::{self, ColourBy};
 use crate::details;
 use crate::disk::{Disk, Space};
@@ -39,6 +41,8 @@ pub enum Wish {
     About,
     HelpFinding,
     Refresh,
+    /// Stops the scan or refresh.
+    Stop,
     Settings,
     Reveal(PathBuf),
     Open(PathBuf),
@@ -67,6 +71,7 @@ pub struct News {
     pub banner: Option<Banner>,
     /// What is going on, at the bottom.
     pub progress: Option<String>,
+    pub can_stop: bool,
     pub problem: Option<String>,
 }
 
@@ -77,6 +82,8 @@ pub struct Window {
     laid_out: Option<LaidOut>,
     list: List,
     pub search: Search,
+    /// Since the scan before, if there was one.
+    changes: Option<Changes>,
     /// The version of the search that the selection goes with.
     searched: u64,
     hovered: Option<NodeId>,
@@ -108,6 +115,7 @@ impl Window {
             laid_out: None,
             list: List::default(),
             search: Search::default(),
+            changes: None,
             searched: 0,
             hovered: None,
             hovered_rest: None,
@@ -135,6 +143,11 @@ impl Window {
         self.search.look_again();
     }
 
+    pub fn show_changes(&mut self, changes: Option<Changes>) {
+        self.changes = changes;
+        self.list.refresh();
+    }
+
     /// Lets go of what a new search leaves out, so that nothing can be done to it
     /// out of sight.
     fn let_go_of_unfound(&mut self) {
@@ -153,6 +166,7 @@ impl Window {
     fn listed(&self, settings: &Settings) -> Listed {
         match self.search.is_listed() {
             true => Listed::Found,
+            false if settings.listed == Listed::Changes && self.changes.is_none() => Listed::Folder,
             false => settings.listed,
         }
     }
@@ -247,6 +261,12 @@ impl Window {
         }
     }
 
+    /// What the pointer is on or the keys are at, or else the folder on show.
+    fn in_question(&self) -> NodeId {
+        let hovered = self.hovered.filter(|_| !self.is_by_keys);
+        hovered.unwrap_or(self.target())
+    }
+
     /// Whether the map shows everything that was scanned.
     pub fn is_at_top(&self, tree: &Tree) -> bool {
         self.view.folder() == tree.root()
@@ -291,6 +311,7 @@ impl Window {
             sort,
             is_scanning: self.is_scanning,
             search: &self.search,
+            changes: self.changes.as_ref(),
         };
         self.list.step(ui, tree, of, steps)
     }
@@ -343,7 +364,10 @@ impl Window {
             wish = Some(Wish::HelpFinding);
         }
         self.let_go_of_unfound();
-        egui::Panel::bottom("status").show(ui, |ui| self.status(ui, tree, news));
+        let status = egui::Panel::bottom("status").show(ui, |ui| self.status(ui, tree, news));
+        if status.inner {
+            wish = Some(Wish::Stop);
+        }
         legend(ui, settings.colour_by);
         let in_list = self.list(ui, tree, settings, news);
         let rests = match news.space {
@@ -396,8 +420,10 @@ impl Window {
         self.list.reveal_selected();
     }
 
-    fn status(&self, ui: &mut Ui, tree: &Tree, news: &News) {
+    /// `true` if it is asked to stop.
+    fn status(&self, ui: &mut Ui, tree: &Tree, news: &News) -> bool {
         let files = format!("{} files", size::count(tree.files()));
+        let mut stops = false;
         ui.horizontal(|ui| {
             if let Some(problem) = &news.problem {
                 ui.colored_label(ui.visuals().error_fg_color, problem);
@@ -405,6 +431,7 @@ impl Window {
             }
             if let Some(progress) = &news.progress {
                 ui.label(progress);
+                stops = news.can_stop && ui.small_button("Stop").clicked();
                 ui.separator();
             }
             let is_several = self.view.selection.is_several();
@@ -443,6 +470,7 @@ impl Window {
                 ui.label(parts.join(", "));
             }
         });
+        stops
     }
 
     fn list(&mut self, ui: &mut Ui, tree: &Tree, settings: &mut Settings, news: &News) -> Pointer {
@@ -453,14 +481,22 @@ impl Window {
             .default_size(f32::from(settings.list_width))
             .size_range(140.0..=600.0)
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                if settings.shows_details_in_list {
+                    details::above_list(ui, tree, self.in_question(), &news.name, news.now);
+                }
+                ui.horizontal_wrapped(|ui| {
                     let listed = self.listed(settings);
                     let tab =
                         |ui: &mut Ui, of, name| ui.selectable_label(listed == of, name).clicked();
+                    let changes = self.changes.is_some();
                     for (of, name) in [
-                        (Listed::Folder, "This Folder"),
-                        (Listed::Biggest, "Biggest Files"),
-                    ] {
+                        Some((Listed::Folder, "This Folder")),
+                        Some((Listed::Biggest, "Biggest Files")),
+                        changes.then_some((Listed::Changes, "Changes")),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    {
                         if tab(ui, of, name) {
                             settings.listed = of;
                             self.search.list(false);
@@ -470,6 +506,11 @@ impl Window {
                         self.search.list(true);
                     }
                 });
+                if let Some(changes) = &self.changes
+                    && self.listed(settings) == Listed::Changes
+                {
+                    changes_list::heading(ui, tree, self.view.folder(), changes, news);
+                }
                 let before = settings.sort;
                 settings.sort.draw(ui);
                 if settings.sort != before {
@@ -481,6 +522,7 @@ impl Window {
                     sort: settings.sort,
                     is_scanning: self.is_scanning,
                     search: &self.search,
+                    changes: self.changes.as_ref(),
                 };
                 self.list.draw(ui, tree, of, settings, news)
             });
@@ -529,7 +571,11 @@ impl Window {
             _ => None,
         };
         let under_pointer = under_pointer.and_then(Content::node);
-        self.hovered = under_pointer.or(look.pointed);
+        let hovered = under_pointer.or(look.pointed);
+        if std::mem::replace(&mut self.hovered, hovered) != hovered {
+            // What is said about it was drawn before this was known.
+            ui.ctx().request_repaint();
+        }
         if let Some(node) = under_pointer
             && look.settings.shows_details
         {
@@ -609,12 +655,6 @@ fn legend(ui: &mut Ui, by: ColourBy) {
             }
         });
     });
-}
-
-/// How much a scan has found so far.
-pub fn found(doing: &str, tree: &Tree) -> String {
-    let size = size::format(tree.size(tree.root()));
-    format!("{doing}: {} files, {size}", size::count(tree.files()))
 }
 
 fn describe(tree: &Tree, node: NodeId) -> String {

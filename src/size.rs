@@ -22,6 +22,17 @@ pub fn format(bytes: u64) -> String {
     )
 }
 
+/// `+1.5 GB`, `-320 KB`.
+#[must_use]
+pub fn change(bytes: i64) -> String {
+    let sign = match bytes {
+        0 => "",
+        ..0 => "-",
+        _ => "+",
+    };
+    format!("{sign}{}", format(bytes.unsigned_abs()))
+}
+
 /// `1,423,563`.
 #[must_use]
 pub fn count(number: u64) -> String {

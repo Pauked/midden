@@ -49,6 +49,9 @@ pub trait Disk: Sync {
     fn is_same_drive(&self, root: &Path, folder: &Path) -> bool;
     /// `None` for a folder that is not a whole drive.
     fn space(&self, root: &Path) -> Option<Space>;
+    /// About how many files and folders are on the drive at `root`, without
+    /// looking for them. `None` for a folder that is not a whole drive.
+    fn items(&self, root: &Path) -> Option<u64>;
     /// The apps that can open a file, starting with the usual one.
     fn apps_for(&self, file: &Path) -> Vec<PathBuf>;
     fn now(&self) -> SystemTime;

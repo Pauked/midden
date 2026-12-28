@@ -192,3 +192,57 @@ fn a_date_has_its_year_only_if_that_is_not_this_year() {
     assert!(date(new_year, next_day).starts_with("1 January, "));
     assert!(date(june, next_day).starts_with("2 June 1970, "));
 }
+
+fn refresh(harness: &mut Harness<'_, App>) {
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    harness.run_steps(2);
+    wait(harness);
+}
+
+#[test]
+fn a_refresh_lists_what_has_changed_and_it_is_still_there_next_time() -> TestResult {
+    let disk = disk()?;
+    fs::write(disk.root.join("films/lost"), vec![1; 300_000])?;
+    let mut harness = open(&disk);
+    // There is nothing to compare the first scan with.
+    assert!(harness.query_by_label("Changes").is_none());
+
+    fs::remove_file(disk.root.join("films/lost"))?;
+    fs::write(disk.root.join("films/old/reel 2"), vec![1; 600_000])?;
+    refresh(&mut harness);
+    harness.get_by_label("Changes").click();
+    harness.run_steps(3);
+    let check = |harness: &Harness<'_, App>| {
+        assert!(harness.query_by_label_contains(" since ").is_some());
+        assert!(harness.query_by_label_contains("reel 2, +").is_some());
+        assert!(
+            harness
+                .query_by_label_contains(", New  ·  films/old")
+                .is_some()
+        );
+        assert!(harness.query_by_label_contains("lost, -").is_some());
+        assert!(
+            harness
+                .query_by_label_contains(", Gone  ·  films")
+                .is_some()
+        );
+    };
+    check(&harness);
+    // The keys pass over what has gone, and open the folder of what is new.
+    press(&mut harness, &[Key::ArrowDown, Key::ArrowDown, Key::Enter]);
+    assert_eq!(harness.state().folder(), Some(disk.root.join("films/old")));
+    assert!(harness.query_by_label_contains("reel 2, +").is_some());
+    assert!(harness.query_by_label_contains("lost, -").is_none());
+    drop(harness);
+
+    let mut harness = open(&disk);
+    assert!(has_banner(&harness));
+    harness.get_by_label("Changes").click();
+    harness.run_steps(3);
+    check(&harness);
+
+    refresh(&mut harness);
+    let nothing = "Nothing here has changed since ";
+    assert!(harness.query_by_label_contains(nothing).is_some());
+    Ok(())
+}

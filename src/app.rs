@@ -124,6 +124,7 @@ enum Action {
     Reveal(PathBuf),
     AskToTrash(Vec<PathBuf>),
     Trash(Vec<PathBuf>),
+    Stop,
     Show(Screen),
     About,
     Shortcuts,
@@ -240,6 +241,17 @@ impl App {
         }
     }
 
+    /// Stops scanning. What a first scan has found so far is of no use, as every
+    /// size could be wrong.
+    fn stop(&mut self) {
+        let stopped = self.session.as_mut().map(Session::stop_refresh);
+        info!("stopped scanning");
+        if stopped == Some(false) {
+            self.session = None;
+            self.screen = Screen::Start;
+        }
+    }
+
     /// Whether something in front of everything else wants an answer.
     fn is_covered(&self) -> bool {
         let is_asking = self.session.as_ref().is_some_and(Session::is_asking);
@@ -271,6 +283,10 @@ impl App {
             Command::Forward => self.session.is_some(),
             // While typing, its keys are for clearing the text.
             Command::Trash => self.screen == Screen::Map && !self.is_scanning() && !self.is_typing,
+            Command::Stop => {
+                let session = self.session.as_ref();
+                self.screen == Screen::Map && session.is_some_and(Session::can_stop)
+            }
             Command::OnlyFound => {
                 let session = self.session.as_ref();
                 self.screen == Screen::Map && session.is_some_and(Session::has_found)
@@ -323,7 +339,8 @@ impl App {
     pub fn is_busy(&self) -> bool {
         let is_saving = self.session.as_ref().is_some_and(Session::is_saving);
         let is_searching = self.session.as_ref().is_some_and(Session::is_searching);
-        self.is_scanning() || is_saving || is_searching
+        let is_comparing = self.session.as_ref().is_some_and(Session::is_comparing);
+        self.is_scanning() || is_saving || is_searching || is_comparing
     }
 
     #[must_use]
@@ -384,6 +401,7 @@ impl App {
                 }
             }
             Some(Action::Trash(paths)) => self.trash(&paths),
+            Some(Action::Stop) => self.stop(),
             Some(Action::About) => self.front = Some(Front::About),
             Some(Action::Shortcuts) => self.front = Some(Front::Shortcuts),
             Some(Action::Help(topic)) => self.front = Some(Front::Help(topic)),
@@ -495,6 +513,7 @@ impl App {
                 let file = self.session.as_ref()?.selected_file()?;
                 Some(Action::OpenFileWithOther(file))
             }
+            Command::Stop => (is_map && self.offers(Command::Stop)).then_some(Action::Stop),
             Command::Trash if is_map => {
                 let session = self.session.as_ref()?;
                 Some(Action::AskToTrash(session.targets()))
@@ -567,6 +586,7 @@ impl App {
             Wish::GoToFolder => Some(Action::Show(Screen::GoToFolder)),
             Wish::About => Some(Action::About),
             Wish::HelpFinding => Some(Action::Help(Topic::Finding)),
+            Wish::Stop => Some(Action::Stop),
             Wish::Settings => Some(Action::Settings),
             Wish::AskToTrash(paths) => Some(Action::AskToTrash(paths)),
             Wish::Trash(paths) => Some(Action::Trash(paths)),

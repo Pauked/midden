@@ -371,3 +371,70 @@ fn free_space_is_only_lit_where_it_is_drawn() -> TestResult {
     assert!(is_lit(&harness));
     Ok(())
 }
+
+#[test]
+fn a_scan_says_how_many_items_there_are_to_get_through() -> TestResult {
+    let folder = tempdir()?;
+    let mut harness = window(&folder)?;
+    let is_counting = |harness: &Harness<'_, App>, doing: &str| {
+        let label = harness.query_by_label_contains(doing);
+        label.is_some_and(|label| {
+            let said = label.accesskit_node().value().unwrap_or_default();
+            said.contains(" of about ") && said.contains(" items, ")
+        })
+    };
+    // macOS knows how many are on a drive, but not in a folder.
+    harness.state_mut().open(Path::new("/Volumes/Photos"));
+    harness.run_steps(3);
+    assert!(is_counting(&harness, "Scanning: "));
+    wait(&mut harness);
+    harness.state_mut().open(Path::new("/Users/alex/Developer"));
+    harness.run_steps(3);
+    assert!(harness.query_by_label_contains("Scanning: ").is_some());
+    assert!(!is_counting(&harness, "Scanning: "));
+    wait(&mut harness);
+    // The last scan does.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    harness.run_steps(3);
+    assert!(is_counting(&harness, "Refreshing: "));
+    Ok(())
+}
+
+#[test]
+fn a_refresh_can_be_stopped_and_leaves_the_old_map() -> TestResult {
+    let folder = tempdir()?;
+    let mut harness = window(&folder)?;
+    harness.state_mut().open(Path::new("/"));
+    wait(&mut harness);
+    let old = "Showing a saved scan from 31 October, 09:05. Click to refresh.";
+    assert!(harness.query_by_label("Stop").is_none());
+    assert!(!harness.state().offers(Command::Stop));
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    harness.run_steps(3);
+    assert!(harness.query_by_label(old).is_none());
+    harness.get_by_label("Stop").click();
+    harness.run_steps(3);
+    assert!(!harness.state().is_scanning());
+    assert!(harness.query_by_label(old).is_some());
+    let stopped = "Stopped. This is still the scan from 31 October, 09:05";
+    assert!(harness.query_by_label(stopped).is_some());
+    Ok(())
+}
+
+#[test]
+fn stopping_a_first_scan_goes_back_to_the_start() -> TestResult {
+    let folder = tempdir()?;
+    let mut harness = window(&folder)?;
+    let photos = Path::new("/Volumes/Photos");
+    harness.state_mut().open(photos);
+    harness.run_steps(3);
+    assert!(harness.state().is_scanning());
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Period);
+    harness.run_steps(3);
+    assert!(!harness.state().is_busy());
+    assert_eq!(harness.state().folder(), None);
+    // Half a scan is not kept.
+    let scans = Cache::new(folder.path().join("scans"));
+    assert!(scans.saved_at(photos).is_none());
+    Ok(())
+}

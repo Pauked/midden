@@ -68,6 +68,12 @@ const MAP: &[Part] = &[
     Part::Text(
         "Colours show how many folders deep something is, how big it is or what kind of file it is. Command-J changes between them, and the key is under the map.",
     ),
+    Part::Text(
+        "After a refresh, Changes above the list shows what is new, gone, bigger or smaller since the scan before. A folder with many small changes is listed as one: open it to see them. Anything only moved or renamed is left out.",
+    ),
+    Part::Text(
+        "The size, share and date can stay in sight instead: tick Details above the list in Settings.",
+    ),
 ];
 
 const PATTERNS: &[(&str, &str)] = &[
@@ -95,6 +101,9 @@ const FINDING: &[Part] = &[
 ];
 
 const SPACE: &[Part] = &[
+    Part::Text(
+        "While a drive is scanned, the bottom line says how many of its files and folders have been read, and about how long is left. Stop beside it (Command-.) gives up: after a refresh the old map stays.",
+    ),
     Part::Text(
         "A whole drive also shows its free space, and \"Not in this scan\": space in use that the scan didn't find. That is snapshots, other volumes that share the disk, and folders midden may not read.",
     ),
@@ -126,7 +135,7 @@ const KEPT: &[Part] = &[
         ("A log of what midden did", "~/Library/Logs/midden"),
     ]),
     Part::Text(
-        "A scan is kept so that it can be shown again without waiting. The bar across the top says how old it is, and clicking it scans again. The last ten folders are kept.",
+        "A scan is kept so that it can be shown again without waiting, with a list of what had changed since the one before. The bar across the top says how old it is, and clicking it scans again. The last ten folders are kept.",
     ),
     Part::Text(
         "The scans and the log hold the names of your files and folders. You can delete them at any time.",

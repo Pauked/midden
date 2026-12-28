@@ -159,6 +159,11 @@ impl Disk for DemoDisk {
         disk::space(&drives(), root)
     }
 
+    fn items(&self, root: &Path) -> Option<u64> {
+        let disk = disk_holding(root);
+        (disk.path(disk.root()) == root).then(|| disk.places() as u64)
+    }
+
     fn apps_for(&self, _file: &Path) -> Vec<PathBuf> {
         let apps = ["Orchestra", "Cartographer", "Darkroom"];
         apps.map(|name| format!("/Applications/{name}.app").into())

@@ -17,6 +17,8 @@ pub enum Command {
     Back,
     Forward,
     Refresh,
+    /// Stops a scan or refresh.
+    Stop,
     Reveal,
     GoToFolder,
     ChooseFolder,
@@ -78,6 +80,7 @@ impl Group {
             Command::AddNext
             | Command::AddPrevious
             | Command::Refresh
+            | Command::Stop
             | Command::Reveal
             | Command::QuickLook
             | Command::CopyPath
@@ -201,6 +204,11 @@ const BINDINGS: &[Binding] = &[
         command: Command::Refresh,
         keys: &[key(COMMAND, Key::R)],
         does: "Scan again",
+    },
+    Binding {
+        command: Command::Stop,
+        keys: &[key(COMMAND, Key::Period)],
+        does: "Stop scanning",
     },
     Binding {
         command: Command::Reveal,
