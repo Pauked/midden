@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.26
+
+### Fixed
+
+- Security update for `zbus` (RUSTSEC-2026-0724). It's only used on Linux, so the Mac app was never affected
+
 ## 0.0.25
 
 ### Added
