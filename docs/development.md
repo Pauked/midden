@@ -54,6 +54,7 @@ The pictures in `docs/images/` are from those screens, framed.
 
 ## Releases
 
-Each version is on the repo's Releases page as a signed and notarised app, with
-its part of the [changelog](../CHANGELOG.md) as the notes. The tag, the version
-in `Cargo.toml` and the heading in the changelog are the same.
+Some versions are put on the repo's Releases page, as a signed and notarised app
+with the [changelog](../CHANGELOG.md) since the last release as the notes. The
+tag, the version in `Cargo.toml` and the newest heading in the changelog are the
+same.
