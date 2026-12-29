@@ -76,6 +76,7 @@ pub fn mac(folder: &Path) -> Result<Mac, DemoError> {
         choose_app: || None,
         quick_look: |_| Err(io::Error::other("the demo has nothing to look at")),
         reveal: |_| Err(io::Error::other("the demo never opens the Finder")),
+        visit: |_| Err(io::Error::other("the demo never opens anything")),
     })
 }
 

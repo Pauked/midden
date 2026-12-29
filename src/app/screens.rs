@@ -100,6 +100,18 @@ impl App {
                     self.front = Some(Front::Help(Topic::Map));
                     false
                 }
+                Some(about::Choice::Visit(page)) => match (self.mac.visit)(page) {
+                    Ok(()) => false,
+                    Err(error) => {
+                        let problem = format!("can't open {page}: {error}");
+                        match &mut self.session {
+                            Some(session) => session.show_problem(problem),
+                            None => self.problem = Some(problem),
+                        }
+                        // It would be hidden behind About.
+                        true
+                    }
+                },
                 choice => choice.is_some(),
             },
             Some(Front::Shortcuts) => shortcuts::draw(ui),

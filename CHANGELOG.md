@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.25
+
+### Added
+
+- About has links to midden's page on paulhealey.io and to its code on GitHub
+
+### Changed
+
+- Scans of external drives are quicker. On an SSD, 1.7 million files take about 18 seconds, where they took 22. On a spinning drive, 12 million take under 6 minutes, where they took just over. A folder's files are looked up in an order closer to where they are on the disk, each folder is asked about once instead of twice, and an external drive that says it is an SSD is read with 12 threads in place of 8. The Mac's own disk takes as long as before
+
 ## 0.0.24
 
 ### Added

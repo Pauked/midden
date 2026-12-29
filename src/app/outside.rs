@@ -29,6 +29,8 @@ pub struct Mac {
     pub quick_look: fn(&Path) -> io::Result<()>,
     /// Shows a file or folder in the Finder.
     pub reveal: fn(&Path) -> io::Result<()>,
+    /// Opens a web page in the browser.
+    pub visit: fn(&str) -> io::Result<()>,
     /// Moves a file or folder to the Trash.
     pub trash: fn(&Path) -> io::Result<()>,
     /// What midden says it did, if it says so anywhere.
@@ -52,6 +54,7 @@ impl Mac {
             choose_app: || None,
             quick_look: |_| Ok(()),
             reveal: |_| Ok(()),
+            visit: |_| Ok(()),
             trash: |_| Ok(()),
             log: None,
         }

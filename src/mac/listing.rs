@@ -1,12 +1,13 @@
 //! Lists a folder with the size of everything in it. Never opens a file.
 
 use std::ffi::OsString;
-use std::fs::{self, Metadata};
+use std::fs::{self, DirEntry, Metadata};
 use std::io;
 use std::os::macos::fs::MetadataExt;
+use std::os::unix::fs::DirEntryExt;
 use std::path::Path;
 
-/// How much of a very full folder to read before handing that over. Most folders
+/// How much of a very full folder to look up before handing that over. Most folders
 /// are far smaller, and are handed over once.
 pub const PART: usize = 10_000;
 /// From `<sys/stat.h>`. Only in the cloud: a folder that has not been fetched,
@@ -27,6 +28,8 @@ pub enum Kind {
     /// A folder whose contents are only in the cloud, so nothing in it is on
     /// this disk. Opening it would have them fetched, which is slow.
     CloudFolder,
+    /// Where another volume is mounted, so nothing in it is on this one.
+    OtherVolume,
     /// Anything else, including a symbolic link itself.
     File {
         /// Bytes used on disk.
@@ -58,37 +61,57 @@ pub fn volume(folder: &Path) -> io::Result<u64> {
     }
 }
 
-/// A very full folder is given to `hand_over` in parts as it is read, and the
-/// rest returned.
-pub fn list(folder: &Path, mut hand_over: impl FnMut(Vec<Entry>)) -> io::Result<Listing> {
-    let mut entries = Vec::new();
-    for entry in fs::read_dir(folder)? {
-        let Ok(entry) = entry else {
-            return Ok(Listing {
-                entries,
-                is_partial: true,
-            });
-        };
-        let kind = match entry.metadata() {
-            Ok(metadata) => kind(&metadata),
-            // Deleted since the folder was read.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(_) => Kind::Unreadable,
-        };
-        let name = entry.file_name();
-        entries.push(Entry { name, kind });
-        if entries.len() >= PART {
-            hand_over(std::mem::take(&mut entries));
-        }
+/// What is in a folder on `volume`. A very full folder is given to `hand_over`
+/// in parts as it is looked up, and the rest returned.
+///
+/// Everything is looked up in order of file number, which is closer to where
+/// things are on the disk than the order they are listed in. The names are all
+/// read first, as sorting a very full folder a part at a time was no quicker
+/// than not sorting it.
+pub fn list(
+    folder: &Path,
+    volume: u64,
+    mut hand_over: impl FnMut(Vec<Entry>),
+) -> io::Result<Listing> {
+    let mut is_partial = false;
+    let mut found: Vec<DirEntry> = fs::read_dir(folder)?
+        .map_while(|entry| {
+            is_partial = entry.is_err();
+            entry.ok()
+        })
+        .collect();
+    found.sort_unstable_by_key(DirEntry::ino);
+
+    let mut parts = found.chunks(PART).map(|part| {
+        let entries = part.iter().filter_map(|entry| look_up(entry, volume));
+        entries.collect::<Vec<Entry>>()
+    });
+    let mut entries = parts.next().unwrap_or_default();
+    for next in parts {
+        hand_over(std::mem::replace(&mut entries, next));
     }
     Ok(Listing {
         entries,
-        is_partial: false,
+        is_partial,
     })
 }
 
-fn kind(metadata: &Metadata) -> Kind {
+/// `None` if it was deleted since the folder was read.
+fn look_up(entry: &DirEntry, volume: u64) -> Option<Entry> {
+    let kind = match entry.metadata() {
+        Ok(metadata) => kind(&metadata, volume),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+        Err(_) => Kind::Unreadable,
+    };
+    let name = entry.file_name();
+    Some(Entry { name, kind })
+}
+
+fn kind(metadata: &Metadata, volume: u64) -> Kind {
     if metadata.is_dir() {
+        if metadata.st_dev() != volume {
+            return Kind::OtherVolume;
+        }
         return folder(metadata.st_flags());
     }
     Kind::File {

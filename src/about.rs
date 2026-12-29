@@ -5,11 +5,18 @@ use eframe::egui::{ColorImage, Id, Modal, TextureHandle, TextureOptions, Ui, vec
 use crate::app_icon;
 
 const ICON_SIZE: f32 = 72.0;
+/// Where to read about midden and who made it, and where its code is.
+const PAGES: [&str; 2] = [
+    "https://paulhealey.io/projects/midden/",
+    "https://github.com/Pauked/midden",
+];
 
 pub enum Choice {
     Close,
     /// In place of this window.
     Help,
+    /// Opens a web page, and leaves this window as it is.
+    Visit(&'static str),
 }
 
 pub fn draw(ui: &Ui) -> Option<Choice> {
@@ -26,18 +33,28 @@ pub fn draw(ui: &Ui) -> Option<Choice> {
         ui.add_space(6.0);
         ui.label("See what is filling a disk, as one picture.");
         ui.label("Made by Paul Healey.");
+        let visits = PAGES
+            .into_iter()
+            .filter(|page| ui.link(address(page)).clicked());
+        let visit = visits.last().map(Choice::Visit);
+        ui.add_space(6.0);
         ui.weak("Inspired by SpaceMonger v1, by Sean Werkema.");
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             let closes = ui.button("Close").clicked();
             let helps = ui.button("Help").clicked();
             let help = helps.then_some(Choice::Help);
-            help.or(closes.then_some(Choice::Close))
+            visit.or(help).or(closes.then_some(Choice::Close))
         })
         .inner
     });
     let closes = modal.should_close().then_some(Choice::Close);
     modal.inner.or(closes)
+}
+
+/// A page as people write it.
+fn address(page: &str) -> &str {
+    page.trim_start_matches("https://").trim_end_matches('/')
 }
 
 /// Drawn the first time, for the sharpest screen there is, and kept.

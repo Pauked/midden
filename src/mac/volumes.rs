@@ -67,6 +67,24 @@ struct Volume {
     items: u64,
 }
 
+/// Whether the drive a folder is on says it is an SSD. One that doesn't say is
+/// taken for a spinning drive, as those say nothing.
+#[must_use]
+pub fn is_solid_state(folder: &Path) -> bool {
+    let table = output_of(Command::new("/bin/df").arg("-nki").arg(folder));
+    let Some(on) = table.lines().find_map(volume) else {
+        return false;
+    };
+    let info = output_of(Command::new("/usr/sbin/diskutil").arg("info").arg(on.path));
+    says_solid_state(&info)
+}
+
+fn says_solid_state(info: &str) -> bool {
+    info.lines()
+        .filter_map(|line| line.split_once(':'))
+        .any(|(what, answer)| what.trim() == "Solid State" && answer.trim() == "Yes")
+}
+
 /// `-n` is for what macOS already knows, `-k` for sizes in kilobytes, and `-i`
 /// for the number of items.
 fn mounted() -> Vec<Volume> {
@@ -155,7 +173,7 @@ fn main_disk_name() -> Option<String> {
 mod tests {
     use std::path::Path;
 
-    use super::{Volume, drives, is_connected, is_listed, items, volume};
+    use super::{Volume, drives, is_connected, is_listed, items, says_solid_state, volume};
     use crate::disk::Drive;
 
     #[test]
@@ -170,6 +188,15 @@ mod tests {
     fn only_a_whole_drive_has_a_number_of_items() {
         assert!(items(Path::new("/")).is_some_and(|items| items > 100_000));
         assert_eq!(items(Path::new("/Users")), None);
+    }
+
+    #[test]
+    fn a_drive_is_an_ssd_only_if_it_says_so() {
+        let info = |answer| format!("   Protocol:      USB\n   Solid State:   {answer}\n");
+        assert!(says_solid_state(&info("Yes")));
+        assert!(!says_solid_state(&info("No")));
+        assert!(!says_solid_state(&info("Info not available")));
+        assert!(!says_solid_state(""));
     }
 
     #[test]

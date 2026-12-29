@@ -21,7 +21,7 @@ struct Args {
     /// is saved in its place.
     #[arg(long, requires = "folder")]
     fresh: bool,
-    /// A settings file, needed only for the demo (see the README).
+    /// A settings file, needed only for the demo (see `docs/development.md`).
     #[arg(long)]
     config: Option<PathBuf>,
 }

@@ -12,12 +12,17 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use crate::system::listing::{self, Entry, Kind, Listing};
+use crate::system::volumes;
 use crate::tree::{FolderId, SharedTree};
 
-/// More than this was no faster on an SSD.
+/// More than this took more of the processor and no less time on the Mac's own
+/// disk, and a scan of a spinning drive with 12 was slower.
 const THREADS: usize = 8;
-/// Folders handed out at once: enough that no thread waits for the next.
-const HANDED_OUT: usize = THREADS * 4;
+/// For any other SSD, which is waited on for longer. 24 was much slower.
+const THREADS_FOR_EXTERNAL_SSD: usize = 12;
+/// Folders handed out at once for each thread: enough that none waits for the
+/// next.
+const HANDED_OUT: usize = 4;
 /// macOS shows the main disk's files at `/` and again here.
 pub const SECOND_VIEW: &str = "/System/Volumes/Data";
 
@@ -42,11 +47,13 @@ pub fn scan(root: &Path, tree: &SharedTree) -> Result<Vec<PathBuf>, ScanError> {
     };
     let volume = listing::volume(root).map_err(error)?;
 
+    let threads = threads(root, volume);
+    tracing::debug!(threads, "reading folders");
     let (jobs, waiting) = mpsc::channel();
     let (results, found) = mpsc::channel();
     let waiting = Mutex::new(waiting);
     thread::scope(|scope| {
-        for _ in 0..THREADS {
+        for _ in 0..threads {
             let (waiting, results) = (&waiting, results.clone());
             thread::Builder::new().spawn_scoped(scope, move || work(waiting, &results, volume))?;
         }
@@ -58,6 +65,7 @@ pub fn scan(root: &Path, tree: &SharedTree) -> Result<Vec<PathBuf>, ScanError> {
             jobs,
             to_do: Vec::new(),
             waiting: 0,
+            most_waiting: threads * HANDED_OUT,
             is_full: false,
             linked: HashSet::new(),
             unreadable: Vec::new(),
@@ -80,8 +88,8 @@ struct Found {
 enum What {
     /// Some of what is in a very full folder, with more to come.
     Part(Vec<Entry>),
-    /// The rest. `None` for a folder on another volume, which is left out.
-    End(io::Result<Option<Listing>>),
+    /// The rest.
+    End(io::Result<Listing>),
 }
 
 /// Lists folders until there are no more to come.
@@ -100,22 +108,11 @@ fn work(waiting: &Mutex<Receiver<Job>>, results: &Sender<Found>, volume: u64) {
                 what: What::Part(part),
             });
         };
-        let what = What::End(list(&job.path, volume, hand_over));
+        let what = What::End(listing::list(&job.path, volume, hand_over));
         if results.send(Found { job, what }).is_err() {
             return;
         }
     }
-}
-
-fn list(
-    path: &Path,
-    volume: u64,
-    hand_over: impl FnMut(Vec<Entry>),
-) -> io::Result<Option<Listing>> {
-    if listing::volume(path)? != volume {
-        return Ok(None);
-    }
-    listing::list(path, hand_over).map(Some)
 }
 
 /// Builds the tree from what the threads find, and tells them where to look next.
@@ -129,6 +126,7 @@ struct Collector<'a> {
     to_do: Vec<Job>,
     /// Folders handed out and not yet back.
     waiting: usize,
+    most_waiting: usize,
     /// The tree has no room for more, so the scan stops.
     is_full: bool,
     /// Files with more than one hard link that have been counted.
@@ -166,7 +164,7 @@ impl Collector<'_> {
 
     fn hand_out(&mut self) -> io::Result<()> {
         while !self.is_full
-            && self.waiting < HANDED_OUT
+            && self.waiting < self.most_waiting
             && let Some(job) = self.to_do.pop()
         {
             self.waiting += 1;
@@ -177,13 +175,12 @@ impl Collector<'_> {
         Ok(())
     }
 
-    fn end(&mut self, job: &Job, listing: io::Result<Option<Listing>>) {
+    fn end(&mut self, job: &Job, listing: io::Result<Listing>) {
         let is_all_read = match listing {
-            Ok(Some(listing)) => {
+            Ok(listing) => {
                 self.add(job, listing.entries);
                 !listing.is_partial
             }
-            Ok(None) => true,
             Err(_) => false,
         };
         if !is_all_read {
@@ -208,7 +205,7 @@ impl Collector<'_> {
                     }
                 }
                 // Only its name is on this disk, so it is shown empty.
-                Kind::CloudFolder => {
+                Kind::CloudFolder | Kind::OtherVolume => {
                     tree.add_folder(job.folder, entry.name);
                 }
                 Kind::File {
@@ -229,6 +226,21 @@ impl Collector<'_> {
     }
 }
 
+/// How many threads to list folders with, going by the drive.
+fn threads(root: &Path, volume: u64) -> usize {
+    if !is_own_disk(volume) && volumes::is_solid_state(root) {
+        THREADS_FOR_EXTERNAL_SSD
+    } else {
+        THREADS
+    }
+}
+
+fn is_own_disk(volume: u64) -> bool {
+    ["/", SECOND_VIEW]
+        .iter()
+        .any(|path| listing::volume(Path::new(path)).is_ok_and(|own| own == volume))
+}
+
 /// Whether the scan already covers these files by another path.
 fn is_second_view(root: &Path, path: &Path) -> bool {
     path == Path::new(SECOND_VIEW) && root != path
@@ -238,7 +250,16 @@ fn is_second_view(root: &Path, path: &Path) -> bool {
 mod tests {
     use std::path::Path;
 
-    use super::is_second_view;
+    use super::{is_own_disk, is_second_view};
+    use crate::system::listing;
+
+    #[test]
+    fn the_macs_own_disk_is_told_from_others() -> std::io::Result<()> {
+        assert!(is_own_disk(listing::volume(Path::new("/"))?));
+        // Never the Mac's own disk: it holds only what stands for devices.
+        assert!(!is_own_disk(listing::volume(Path::new("/dev"))?));
+        Ok(())
+    }
 
     #[test]
     fn the_main_disk_is_not_counted_twice() {

@@ -50,6 +50,7 @@ pub fn this_mac() -> Option<Mac> {
         disk: &MacDisk,
         drives: volumes::drives,
         reveal: finder::reveal,
+        visit: finder::visit,
         open: finder::open,
         choose_app: || {
             let apps = rfd::FileDialog::new().add_filter("Apps", &["app"]);

@@ -18,6 +18,7 @@ use egui_kittest::kittest::Queryable;
 use midden::app::App;
 use midden::config::{Config, Environment};
 use midden::demo;
+use midden::keys::Command;
 
 #[derive(Parser)]
 struct Args {
@@ -32,8 +33,12 @@ type Window = Harness<'static, App>;
 /// What to do before a picture, starting from the start screen.
 type Prepare = fn(&mut Window);
 
-const SHOTS: [(&str, Prepare); 12] = [
+const SHOTS: [(&str, Prepare); 13] = [
     ("start", |_| {}),
+    ("about", |window| {
+        open_afresh(window);
+        window.state_mut().ask(Command::About);
+    }),
     ("map", |window| {
         open_afresh(window);
     }),

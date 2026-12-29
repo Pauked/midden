@@ -29,6 +29,11 @@ pub fn open(path: &Path, app: Option<&Path>) -> io::Result<()> {
     run_open(command.arg(path))
 }
 
+/// Opens a web page in the usual browser.
+pub fn visit(page: &str) -> io::Result<()> {
+    run_open(Command::new("/usr/bin/open").arg(page))
+}
+
 fn run_open(command: &mut Command) -> io::Result<()> {
     let output = command.output()?;
     if output.status.success() {

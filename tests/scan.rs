@@ -5,7 +5,7 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
-use midden::mac::listing::{self, PART};
+use midden::mac::listing::{self, Kind, PART};
 use midden::scan::{self, ScanError};
 use midden::tree::{NodeId, SharedTree, Tree};
 use tempfile::tempdir;
@@ -142,7 +142,8 @@ fn a_very_full_folder_is_handed_over_in_parts_with_nothing_missed() -> TestResul
         symlink(&file, disk.path().join(number.to_string()))?;
     }
     let mut parts = Vec::new();
-    let end = listing::list(disk.path(), |part| parts.push(part))?;
+    let volume = listing::volume(disk.path())?;
+    let end = listing::list(disk.path(), volume, |part| parts.push(part))?;
     assert!(!end.is_partial);
     assert!(!parts.is_empty());
     let names: HashSet<_> = parts.iter().flatten().chain(&end.entries).collect();
@@ -151,6 +152,19 @@ fn a_very_full_folder_is_handed_over_in_parts_with_nothing_missed() -> TestResul
     let scan = scan(disk.path())?;
     assert_eq!(scan.tree.files(), count as u64);
     assert!(scan.unreadable.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_folder_where_another_volume_is_mounted_is_told_apart() -> TestResult {
+    let root = Path::new("/");
+    let mut entries = Vec::new();
+    let end = listing::list(root, listing::volume(root)?, |part| entries.extend(part))?;
+    entries.extend(end.entries);
+
+    let kind = |name| entries.iter().find(|e| e.name == name).map(|e| &e.kind);
+    assert_eq!(kind("dev"), Some(&Kind::OtherVolume));
+    assert_eq!(kind("usr"), Some(&Kind::Folder));
     Ok(())
 }
 

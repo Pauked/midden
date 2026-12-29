@@ -5,7 +5,7 @@ Global rules in `~/.claude/CLAUDE.md` apply. Brief: `project/BRIEF.md` (gitignor
 - `layout`, `tree`, `view`, `query`, `find` and `size` stay pure: no files, clocks or UI. `scan` and `listing` only ever read.
 - Everything that only works on a Mac is in `mac`, which the rest knows as `system`. Nothing else may use `objc2`, `muda` or `rfd`, so that another system could have its own folder.
 - There is no `unsafe` code, and the compiler refuses it (`[lints.rust]` in `Cargo.toml`). What it would have been for is done with the standard library or a macOS program: folders with `fs::read_dir`, drives with `df` and `mount`, Quick Look with `qlmanage`.
-- Shortcuts live in the table in `keys`, which the Keyboard Shortcuts window shows too. Keep the README table in step.
+- Shortcuts live in the table in `keys`, which the Keyboard Shortcuts window shows too. Keep the table in `docs/using-midden.md` in step.
 - `mac/menu` only passes a `Command` to `App::ask`, and greys out what `App::offers` says no to. A new command that suits a menu goes in both.
 - Never touch a drive until the user picks it: listing drives and favourites must not wake a sleeping disk.
 - `App` moves between screens; `Session` is one folder's scan (new, saved or being refreshed) and `Window` draws it. What comes from the Mac is in `Mac`, so tests can stand in for it. Each has a folder of its own for its parts, such as `app/commands`, `session/work` and `window/on_map`: put new code in one of those, not in the file above them. Only the settings file, the saved scans and the scan history (`records`) are ever written, and only `Mac::trash` ever moves anything.
@@ -14,7 +14,8 @@ Global rules in `~/.claude/CLAUDE.md` apply. Brief: `project/BRIEF.md` (gitignor
 - `changes` compares two scans when a refresh ends, while both are in memory, and only the differences are saved. It stays pure too; `changes_file` writes it.
 - During a scan, the scanner and the window share one tree (`SharedTree`). Hold its lock briefly, use `read` unless changing it, never call `read` twice on one thread, and don't rely on the order of `children` until the scan has sorted it.
 - `find` works out what matches for every folder in one look, off the main thread (`search`). Anything that takes more than a few milliseconds on a disk of millions of files belongs there too, as speed is the point of midden.
-- When what the app does changes, `help` has to say so as well as the README. A test tries its search examples.
+- When what the app does changes, `help` has to say so as well as `docs/using-midden.md`, and the README if it is one of the main things. A test tries its search examples.
+- The README is for people deciding whether to use midden: pictures and plain words. How it works and how to build it go in `docs/`.
 - The Trash is named by `words::trash`, settled once at the start. Never write the word for the user any other way.
 - `Tree` hides how nodes are stored. Read it through its methods, so the storage can change when the scanner needs it to.
 - Written from scratch: read SpaceMonger for how it behaves, but don't copy code or tests from it or its fork.
