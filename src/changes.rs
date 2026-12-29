@@ -264,7 +264,7 @@ fn looks_same(old: &Tree, new: &Tree, was: NodeId, is: NodeId) -> bool {
 type Look = (u64, u64, u64, bool);
 
 /// Pairs up what has gone from one place and is new in another, as that takes no
-/// more space. A file with several hard links can look like this too: it is
+/// more space. One with several hard links can look like this too: it is
 /// counted where a scan first comes across it.
 #[derive(Default)]
 struct Moved {

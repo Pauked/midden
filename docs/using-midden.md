@@ -70,9 +70,11 @@ in System Settings > Privacy & Security > Full Disk Access.
 
 ## What the sizes mean
 
-Sizes are the space used on disk. A file with several hard links is counted
-once, links are not followed, and other disks mounted inside the folder are
-left out. Copies that share space on APFS are each counted in full. A folder
+Sizes are the space used on disk. A file or folder with several hard links is
+counted once, where the scan first comes across it, links are not followed, and
+other disks mounted inside the folder are left out. An old Time Machine backup
+(on HFS+) is made of such links, so what didn't change between backups is shown
+in only one of the dates. To see all that one date holds, scan its folder alone. Copies that share space on APFS are each counted in full. A folder
 that is only in the cloud, in Dropbox, iCloud Drive and the like, is shown empty,
 as nothing in it is on this Mac: midden doesn't open it, so nothing is fetched.
 Files you have downloaded count in full, and those left in the cloud count as

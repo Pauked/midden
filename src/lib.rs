@@ -5,6 +5,7 @@ pub mod app;
 pub mod app_icon;
 pub mod banner;
 pub mod biggest;
+mod bottom_row;
 pub mod cache;
 pub mod changes;
 mod changes_file;

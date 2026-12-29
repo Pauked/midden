@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.27
+
+### Changed
+
+- Close is at the bottom right of every window that has it, and any other button is at the left. In Scan History, Clear History can't be undone and was right beside it
+
+### Fixed
+
+- A Time Machine backup on an older Mac disk (HFS+) is no longer counted several times over. A folder that didn't change is the same folder in every backup, and midden counted what was in it for each one: a 319 GB disk came out as 1 TB and 9.4 million files, where it holds 280 GB and 2.1 million. It is now counted once, as files with several hard links already were
+- In Scan History, what is said about a scan when the pointer is over it is now above its row. For the last one, it used to cover Close and Clear History
+
 ## 0.0.26
 
 ### Fixed

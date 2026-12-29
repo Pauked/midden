@@ -2,6 +2,7 @@
 
 use eframe::egui::{Grid, Id, Modal, ScrollArea, Ui};
 
+use crate::bottom_row;
 use crate::keys::{self, Group};
 use crate::words;
 
@@ -35,8 +36,7 @@ pub fn draw(ui: &Ui) -> bool {
                     }
                 }
             });
-        ui.add_space(6.0);
-        ui.button("Close").clicked()
+        bottom_row::close(ui)
     });
     modal.inner || modal.should_close()
 }

@@ -71,12 +71,28 @@ struct Volume {
 /// taken for a spinning drive, as those say nothing.
 #[must_use]
 pub fn is_solid_state(folder: &Path) -> bool {
-    let table = output_of(Command::new("/bin/df").arg("-nki").arg(folder));
-    let Some(on) = table.lines().find_map(volume) else {
+    let Some(on) = volume_of(folder) else {
         return false;
     };
     let info = output_of(Command::new("/usr/sbin/diskutil").arg("info").arg(on.path));
     says_solid_state(&info)
+}
+
+/// Whether one folder can be in several places on the drive `folder` is on, as
+/// Time Machine has them in its backups on HFS+. A folder doesn't say so itself.
+#[must_use]
+pub fn can_link_folders(folder: &Path) -> bool {
+    let mounts = output_of(&mut Command::new("/sbin/mount"));
+    volume_of(folder).is_some_and(|on| is_hfs(&on.path, &mounts))
+}
+
+fn is_hfs(path: &Path, mounts: &str) -> bool {
+    options(path, mounts).is_some_and(|options| options.split(", ").next() == Some("hfs"))
+}
+
+fn volume_of(folder: &Path) -> Option<Volume> {
+    let table = output_of(Command::new("/bin/df").arg("-nki").arg(folder));
+    table.lines().find_map(volume)
 }
 
 fn says_solid_state(info: &str) -> bool {
@@ -131,21 +147,26 @@ fn next_word(text: &str) -> Option<(&str, &str)> {
 
 /// Leaves out the system's own volumes, and discs and disk images, which have
 /// nothing to clear. The main disk is always listed, though macOS keeps its
-/// system half read-only. `mounts` is what `mount` says, with a line for each:
-/// `/dev/disk4s1 on /Volumes/Photos (apfs, local, journaled)`.
+/// system half read-only.
 fn is_listed(path: &Path, mounts: &str) -> bool {
     if path == Path::new("/") {
         return true;
     }
-    let place = format!(" on {}", path.display());
-    let options = mounts.lines().find_map(|line| {
-        let (mount, options) = line.strip_suffix(')')?.rsplit_once(" (")?;
-        mount.ends_with(&place).then_some(options)
-    });
-    options.is_some_and(|options| {
+    options(path, mounts).is_some_and(|options| {
         !options
             .split(", ")
             .any(|option| option == "nobrowse" || option == "read-only")
+    })
+}
+
+/// The kind of volume mounted at `path`, then how it is mounted. `mounts` is what
+/// `mount` says, with a line for each:
+/// `/dev/disk4s1 on /Volumes/Photos (apfs, local, journaled)`.
+fn options<'a>(path: &Path, mounts: &'a str) -> Option<&'a str> {
+    let place = format!(" on {}", path.display());
+    mounts.lines().find_map(|line| {
+        let (mount, options) = line.strip_suffix(')')?.rsplit_once(" (")?;
+        mount.ends_with(&place).then_some(options)
     })
 }
 

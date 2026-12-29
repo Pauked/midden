@@ -24,7 +24,9 @@ pub struct Entry {
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
-    Folder,
+    Folder {
+        id: u64,
+    },
     /// A folder whose contents are only in the cloud, so nothing in it is on
     /// this disk. Opening it would have them fetched, which is slow.
     CloudFolder,
@@ -112,7 +114,7 @@ fn kind(metadata: &Metadata, volume: u64) -> Kind {
         if metadata.st_dev() != volume {
             return Kind::OtherVolume;
         }
-        return folder(metadata.st_flags());
+        return folder(metadata.st_flags(), metadata.st_ino());
     }
     Kind::File {
         size: metadata.st_blocks() * BLOCK,
@@ -123,9 +125,9 @@ fn kind(metadata: &Metadata, volume: u64) -> Kind {
     }
 }
 
-fn folder(flags: u32) -> Kind {
+fn folder(flags: u32, id: u64) -> Kind {
     match flags & SF_DATALESS {
-        0 => Kind::Folder,
+        0 => Kind::Folder { id },
         _ => Kind::CloudFolder,
     }
 }
@@ -137,7 +139,7 @@ mod tests {
     #[test]
     fn a_folder_only_in_the_cloud_is_told_apart() {
         let hidden = 0x8000;
-        assert_eq!(folder(SF_DATALESS | hidden), Kind::CloudFolder);
-        assert_eq!(folder(hidden), Kind::Folder);
+        assert_eq!(folder(SF_DATALESS | hidden, 7), Kind::CloudFolder);
+        assert_eq!(folder(hidden, 7), Kind::Folder { id: 7 });
     }
 }

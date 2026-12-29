@@ -184,3 +184,26 @@ fn the_window_lists_the_folder_on_show_and_can_be_cleared() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn what_is_said_about_the_last_row_does_not_cover_the_buttons() -> TestResult {
+    let folder = tempdir()?;
+    let records = Records::new(folder.path().join("history.toml"));
+    records.add(record("/Volumes/Photos", 1_234, 1))?;
+    let mut harness = window(App::new(Mac {
+        records,
+        ..Mac::inert("/Users/sam")
+    }));
+    harness.state_mut().ask(Command::ScanHistory);
+    harness.run_steps(3);
+    harness.get_by_label("1,234").hover();
+    // It is only shown once the pointer has been still for a while.
+    harness.run_steps(60);
+
+    let tip = harness.get_by_label("/Volumes/Photos").rect();
+    for button in ["Close", "Clear History"] {
+        let button = harness.get_by_label(button).rect();
+        assert!(!tip.intersects(button), "{tip:?} is over {button:?}");
+    }
+    Ok(())
+}

@@ -38,8 +38,8 @@ pub struct ScanError {
 /// from the sizes. Ends early if the tree is stopped.
 ///
 /// Sizes are the space
-/// used on disk; symbolic links are not followed, and a file with several hard
-/// links is counted once.
+/// used on disk; symbolic links are not followed, and a file or folder with
+/// several hard links is counted once.
 pub fn scan(root: &Path, tree: &SharedTree) -> Result<Vec<PathBuf>, ScanError> {
     let error = |source| ScanError {
         path: root.to_owned(),
@@ -68,6 +68,7 @@ pub fn scan(root: &Path, tree: &SharedTree) -> Result<Vec<PathBuf>, ScanError> {
             most_waiting: threads * HANDED_OUT,
             is_full: false,
             linked: HashSet::new(),
+            folders: volumes::can_link_folders(root).then(HashSet::new),
             unreadable: Vec::new(),
         };
         collector.collect(&found)
@@ -131,6 +132,9 @@ struct Collector<'a> {
     is_full: bool,
     /// Files with more than one hard link that have been counted.
     linked: HashSet<u64>,
+    /// Folders that have been counted, on a drive where one folder can be in
+    /// several places. `None` on any other, to save the memory.
+    folders: Option<HashSet<u64>>,
     unreadable: Vec<PathBuf>,
 }
 
@@ -197,7 +201,13 @@ impl Collector<'_> {
                 return;
             }
             match entry.kind {
-                Kind::Folder => {
+                Kind::Folder { id } => {
+                    // The files in it don't say that they are in two places.
+                    if let Some(folders) = &mut self.folders
+                        && !folders.insert(id)
+                    {
+                        continue;
+                    }
                     let path = job.path.join(&entry.name);
                     if !is_second_view(self.root, &path) {
                         let folder = tree.add_folder(job.folder, entry.name);

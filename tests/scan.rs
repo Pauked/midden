@@ -4,11 +4,12 @@ use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use midden::mac::listing::{self, Kind, PART};
 use midden::scan::{self, ScanError};
 use midden::tree::{NodeId, SharedTree, Tree};
-use tempfile::tempdir;
+use tempfile::{TempDir, tempdir};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -72,6 +73,79 @@ fn counts_a_hard_linked_file_once() -> TestResult {
         scan.tree.size(scan.tree.root()),
         space_used(&disk.path().join("one"))?
     );
+    Ok(())
+}
+
+/// An empty disk in the older Mac format, HFS+, which is put away when dropped.
+struct HfsDisk {
+    folder: TempDir,
+}
+
+impl HfsDisk {
+    fn new() -> Result<Self, Box<dyn Error>> {
+        let disk = Self { folder: tempdir()? };
+        let image = disk.folder.path().join("disk.dmg");
+        let create = ["create", "-size", "20m", "-fs", "HFS+J", "-volname", "test"];
+        hdiutil(Command::new("hdiutil").args(create).arg(&image))?;
+        let attach = ["attach", "-nobrowse", "-mountpoint"];
+        let mut attach_to = Command::new("hdiutil");
+        hdiutil(attach_to.args(attach).arg(disk.path()).arg(&image))?;
+        Ok(disk)
+    }
+
+    fn path(&self) -> PathBuf {
+        self.folder.path().join("mounted")
+    }
+}
+
+impl Drop for HfsDisk {
+    fn drop(&mut self) {
+        let mut detach = Command::new("hdiutil");
+        if let Err(error) = hdiutil(detach.args(["detach", "-force"]).arg(self.path())) {
+            eprintln!("can't put the test disk away: {error}");
+        }
+    }
+}
+
+fn hdiutil(command: &mut Command) -> TestResult {
+    let output = command.output()?;
+    match output.status.success() {
+        true => Ok(()),
+        false => Err(String::from_utf8_lossy(&output.stderr).into()),
+    }
+}
+
+/// As in a Time Machine backup on HFS+, where a folder that has not changed is
+/// the same folder in every backup.
+#[test]
+fn counts_a_hard_linked_folder_once() -> TestResult {
+    let disk = HfsDisk::new()?;
+    let (first, second) = (disk.path().join("first"), disk.path().join("second"));
+    fs::create_dir_all(first.join("same/inner"))?;
+    fs::create_dir(&second)?;
+    fs::write(first.join("same/inner/file"), vec![1; 50_000])?;
+    fs::hard_link(first.join("same"), second.join("same"))?;
+    fs::write(second.join("new"), vec![1; 10_000])?;
+    let used = space_used(&first.join("same/inner/file"))? + space_used(&second.join("new"))?;
+
+    let whole = scan(&disk.path())?;
+    let inside = |name| {
+        let folder = child(&whole, whole.tree.root(), name)?;
+        child(&whole, folder, "same")
+    };
+    let times_found = ["first", "second"].into_iter().filter_map(inside).count();
+    assert_eq!(times_found, 1);
+    let ours: u64 = ["first", "second"]
+        .into_iter()
+        .filter_map(|name| child(&whole, whole.tree.root(), name))
+        .map(|folder| whole.tree.size(folder))
+        .sum();
+    assert_eq!(ours, used);
+
+    // On its own, a backup has everything in it.
+    let one = scan(&second)?;
+    assert_eq!(one.tree.files(), 2);
+    assert_eq!(one.tree.size(one.tree.root()), used);
     Ok(())
 }
 
@@ -164,7 +238,7 @@ fn a_folder_where_another_volume_is_mounted_is_told_apart() -> TestResult {
 
     let kind = |name| entries.iter().find(|e| e.name == name).map(|e| &e.kind);
     assert_eq!(kind("dev"), Some(&Kind::OtherVolume));
-    assert_eq!(kind("usr"), Some(&Kind::Folder));
+    assert!(matches!(kind("usr"), Some(Kind::Folder { .. })));
     Ok(())
 }
 

@@ -104,3 +104,30 @@ fn windows_in_front_open_at_their_full_size() {
         assert_eq!(early, close(&harness), "{command:?}");
     }
 }
+
+#[test]
+fn close_is_at_the_bottom_right_and_other_buttons_at_the_left() {
+    const WIDTH: f32 = 900.0;
+    // Something at the left edge of each, and its other button.
+    for (command, at_left, other) in [
+        (Command::About, "Made by Paul Healey.", Some("Help")),
+        (Command::ScanHistory, "Scan History", Some("Clear History")),
+        (Command::Settings, "Appearance", None),
+        (Command::Help, "midden Help", None),
+        (Command::Shortcuts, "Keyboard Shortcuts", None),
+    ] {
+        let mut harness = window(true);
+        harness.state_mut().ask(command);
+        harness.run_steps(6);
+        let left = harness.get_by_label(at_left).rect().left();
+        // Each window is in the middle, so its right edge is as far in.
+        let right = WIDTH - left;
+        let close = harness.get_by_label("Close").rect();
+        assert!((close.right() - right).abs() < 2.0, "{command:?} {close:?}");
+        if let Some(other) = other {
+            let other = harness.get_by_label(other).rect();
+            assert!((other.left() - left).abs() < 2.0, "{command:?} {other:?}");
+            assert!((other.center().y - close.center().y).abs() < 1.0);
+        }
+    }
+}

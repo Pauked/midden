@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use eframe::egui::{
-    Align, Align2, ComboBox, Id, Label, Layout, Modal, RichText, ScrollArea, Sense, Shape, Stroke,
-    TextStyle, Ui, Vec2, pos2, remap, vec2,
+    Align, Align2, ComboBox, Id, Label, Layout, Modal, RectAlign, RichText, ScrollArea, Sense,
+    Shape, Stroke, TextStyle, Tooltip, Ui, Vec2, pos2, remap, vec2,
 };
 
+use crate::bottom_row;
 use crate::date;
 use crate::records::{Record, since_last};
 use crate::size;
@@ -117,17 +118,15 @@ impl RecordsWindow {
                 ui.add_space(6.0);
                 self.table(ui, (screen.y - 290.0).max(80.0), now);
             }
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                let close = ui.button("Close").clicked();
-                let can_clear = !self.records.is_empty();
+            let can_clear = !self.records.is_empty();
+            let (clears, closes) = bottom_row::draw(ui, |ui| {
                 let clear = ui.add_enabled_ui(can_clear, |ui| ui.button("Clear History"));
-                match clear.inner.clicked() {
-                    true => Some(Picked::Clear),
-                    false => close.then_some(Picked::Close),
-                }
-            })
-            .inner
+                clear.inner.clicked()
+            });
+            match clears {
+                true => Some(Picked::Clear),
+                false => closes.then_some(Picked::Close),
+            }
         });
         let closes = modal.should_close();
         modal.inner.or(closes.then_some(Picked::Close))
@@ -222,7 +221,10 @@ impl RecordsWindow {
                 cell(ui, column, text);
             }
         });
-        row.response.on_hover_ui(|ui| {
+        // Above, as below the last row it would cover the buttons.
+        let mut tooltip = Tooltip::for_enabled(&row.response);
+        tooltip.popup = tooltip.popup.align(RectAlign::TOP_START);
+        tooltip.show(|ui| {
             ui.label(record.root.display().to_string());
             if let Some(change) = change {
                 let files = match change.files {

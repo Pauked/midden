@@ -2,6 +2,7 @@
 
 use eframe::egui::{Checkbox, Id, Modal, Ui};
 
+use crate::bottom_row;
 use crate::colour::ColourBy;
 use crate::settings::{Appearance, Settings};
 use crate::size;
@@ -58,8 +59,7 @@ pub fn draw(ui: &Ui, settings: &mut Settings, scans: (usize, u64)) -> Option<Pic
             let button = ui.add_enabled_ui(count > 0, |ui| ui.button("Clear Saved Scans"));
             button.inner.clicked()
         });
-        ui.add_space(6.0);
-        let close = ui.button("Close").clicked();
+        let close = bottom_row::close(ui);
         if clear.inner {
             Some(Picked::ClearScans)
         } else {

@@ -3,6 +3,7 @@
 
 use eframe::egui::{Grid, Id, Label, Modal, ScrollArea, Ui, vec2};
 
+use crate::bottom_row;
 use crate::words;
 
 const WIDTH: f32 = 560.0;
@@ -111,7 +112,7 @@ const SPACE: &[Part] = &[
         "To let it read more of them, turn midden on in System Settings > Privacy & Security > Full Disk Access, then scan again.",
     ),
     Part::Text(
-        "Sizes are the space used on disk. A file with several hard links is counted once, but copies that share space are each counted in full, so removing one may free less than it says.",
+        "Sizes are the space used on disk. A file or folder with several hard links is counted once, where the scan first comes across it: in an old Time Machine backup, what didn't change is in only one of the dates. But copies that share space are each counted in full, so removing one may free less than it says.",
     ),
     Part::Text(
         "A folder that is only in the cloud, in Dropbox, iCloud Drive and the like, is shown empty, as nothing in it is on this Mac. midden doesn't open it, so nothing is fetched. Files you have downloaded count in full.",
@@ -173,8 +174,7 @@ pub fn draw(ui: &Ui, topic: &mut Topic) -> bool {
             .min_scrolled_height(height)
             .auto_shrink([false, false])
             .show(ui, |ui| page(ui, *topic));
-        ui.add_space(6.0);
-        ui.button("Close").clicked()
+        bottom_row::close(ui)
     });
     modal.inner || modal.should_close()
 }

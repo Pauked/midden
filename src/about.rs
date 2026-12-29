@@ -3,6 +3,7 @@
 use eframe::egui::{ColorImage, Id, Modal, TextureHandle, TextureOptions, Ui, vec2};
 
 use crate::app_icon;
+use crate::bottom_row;
 
 const ICON_SIZE: f32 = 72.0;
 /// Where to read about midden and who made it, and where its code is.
@@ -39,14 +40,9 @@ pub fn draw(ui: &Ui) -> Option<Choice> {
         let visit = visits.last().map(Choice::Visit);
         ui.add_space(6.0);
         ui.weak("Inspired by SpaceMonger v1, by Sean Werkema.");
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            let closes = ui.button("Close").clicked();
-            let helps = ui.button("Help").clicked();
-            let help = helps.then_some(Choice::Help);
-            visit.or(help).or(closes.then_some(Choice::Close))
-        })
-        .inner
+        let (helps, closes) = bottom_row::draw(ui, |ui| ui.button("Help").clicked());
+        let help = helps.then_some(Choice::Help);
+        visit.or(help).or(closes.then_some(Choice::Close))
     });
     let closes = modal.should_close().then_some(Choice::Close);
     modal.inner.or(closes)
