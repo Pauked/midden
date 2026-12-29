@@ -4,8 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use super::bulk::Folder;
-use super::{apps, volumes};
+use super::{apps, listing, volumes};
 use crate::disk::{self, Disk, Space};
 use crate::scan::{self, ScanError};
 use crate::tree::SharedTree;
@@ -45,9 +44,8 @@ impl Disk for MacDisk {
     }
 
     fn is_same_drive(&self, root: &Path, folder: &Path) -> bool {
-        let volume = |path| Folder::open(path).and_then(|folder| folder.volume()).ok();
-        match (volume(root), volume(folder)) {
-            (Some(root), Some(folder)) => root == folder,
+        match (listing::volume(root), listing::volume(folder)) {
+            (Ok(root), Ok(folder)) => root == folder,
             // One has gone since, or can't be read. The scan is all there is.
             _ => true,
         }

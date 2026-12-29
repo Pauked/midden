@@ -1,5 +1,6 @@
 //! Draws each screen, and says what was picked on it.
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eframe::egui::{Id, Modal, Ui};
@@ -11,6 +12,7 @@ use crate::date;
 use crate::goto::Known;
 use crate::help::{self, Topic};
 use crate::options::{self, Picked};
+use crate::records_window::{self, RecordsWindow};
 use crate::session::Session;
 use crate::shortcuts;
 use crate::start::{self, Choice, Start};
@@ -39,6 +41,7 @@ impl App {
             Choice::Open(path) => Action::Open(path),
             Choice::ChooseFolder => Action::ChooseFolder,
             Choice::Back => Action::Show(Screen::Map),
+            Choice::ScanHistory => Action::ScanHistory,
             Choice::About => Action::About,
             Choice::Shortcuts => Action::Shortcuts,
             Choice::Help => Action::Help(Topic::Map),
@@ -58,6 +61,7 @@ impl App {
             Wish::GoToFolder => Some(Action::Show(Screen::GoToFolder)),
             Wish::About => Some(Action::About),
             Wish::HelpFinding => Some(Action::Help(Topic::Finding)),
+            Wish::ScanHistory => Some(Action::ScanHistory),
             Wish::Stop => Some(Action::Stop),
             Wish::Settings => Some(Action::Settings),
             Wish::AskToTrash(paths) => Some(Action::AskToTrash(paths)),
@@ -123,6 +127,40 @@ impl App {
             }
             Some(Picked::Close) => {
                 self.shows_settings = None;
+                self.go_to.take_focus();
+            }
+            None => {}
+        }
+    }
+
+    /// Shows the scan history, of only one folder if it has any.
+    pub(super) fn show_records(&mut self, root: Option<&Path>) {
+        let records = self.mac.records.load();
+        let records = records.map_err(|error| format!("can't read the scan history: {error}"));
+        let name = |path: &Path| self.mac.disk.name(path);
+        self.shows_records = Some(RecordsWindow::new(records, name, root));
+    }
+
+    /// Brings the scan history up to date, if it is on show.
+    pub(super) fn reload_records(&mut self) {
+        if let Some(shown) = &self.shows_records {
+            let place: Option<PathBuf> = shown.place().map(Path::to_owned);
+            self.show_records(place.as_deref());
+        }
+    }
+
+    pub(super) fn draw_records(&mut self, ui: &Ui) {
+        let now = self.mac.disk.now();
+        let picked = self.shows_records.as_mut();
+        match picked.and_then(|window| window.draw(ui, now)) {
+            Some(records_window::Picked::Clear) => {
+                if let Err(error) = self.mac.records.clear() {
+                    self.problem = Some(format!("can't clear the scan history: {error}"));
+                }
+                self.show_records(None);
+            }
+            Some(records_window::Picked::Close) => {
+                self.shows_records = None;
                 self.go_to.take_focus();
             }
             None => {}

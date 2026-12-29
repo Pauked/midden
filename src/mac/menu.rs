@@ -47,6 +47,7 @@ const BIGGEST: (&str, Command) = ("List Biggest Files or Folder", Command::Toggl
 const ONLY_FOUND: (&str, Command) = ("Show Only What Is Found, or Everything", Command::OnlyFound);
 const WHOLE_DISK: (&str, Command) = ("Show or Hide Free Space", Command::ToggleWholeDisk);
 const COLOURS: (&str, Command) = ("Change Colours", Command::NextColours);
+const SCAN_HISTORY: (&str, Command) = ("Scan History", Command::ScanHistory);
 const SETTINGS: (&str, Command) = ("Settings…", Command::Settings);
 const LOG: (&str, Command) = ("Show Log in Finder", Command::ShowLog);
 const HELP: (&str, Command) = ("midden Help", Command::Help);
@@ -100,6 +101,8 @@ impl Menus {
                 Some(ONLY_FOUND),
                 Some(WHOLE_DISK),
                 Some(COLOURS),
+                None,
+                Some(SCAN_HISTORY),
                 None,
             ],
             &mut items,
@@ -182,7 +185,8 @@ fn accelerator(command: Command) -> Option<Accelerator> {
 #[cfg(test)]
 mod tests {
     use super::{
-        BIGGEST, COLOURS, FILE, GO, LIST, ONLY_FOUND, SETTINGS, SHORTCUTS, WHOLE_DISK, accelerator,
+        BIGGEST, COLOURS, FILE, GO, LIST, ONLY_FOUND, SCAN_HISTORY, SETTINGS, SHORTCUTS,
+        WHOLE_DISK, accelerator,
     };
     use crate::keys::Command;
 
@@ -194,6 +198,7 @@ mod tests {
             &ONLY_FOUND,
             &WHOLE_DISK,
             &COLOURS,
+            &SCAN_HISTORY,
             &SETTINGS,
             &SHORTCUTS,
         ]);

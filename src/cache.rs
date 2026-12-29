@@ -163,7 +163,7 @@ fn forget(scan: &Path) -> io::Result<()> {
 }
 
 /// Only the user can read it, and its date is `time`.
-fn write(folder: &Path, file: &Path, bytes: &[u8], time: SystemTime) -> io::Result<()> {
+pub(crate) fn write(folder: &Path, file: &Path, bytes: &[u8], time: SystemTime) -> io::Result<()> {
     DirBuilder::new()
         .recursive(true)
         .mode(0o700)

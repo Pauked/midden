@@ -1,11 +1,11 @@
-//! Everything that only works on a Mac: reading folders quickly, the drives, the
+//! Everything that only works on a Mac: reading folders, the drives, the
 //! menus, the Trash and the Finder. The rest of midden knows it as `system`.
 
 pub mod apps;
-pub mod bulk;
 mod disk;
 mod finder;
 mod language;
+pub mod listing;
 mod menu;
 mod protected;
 mod quick_look;
@@ -17,6 +17,7 @@ use std::env;
 use crate::app::Mac;
 use crate::cache::Cache;
 use crate::log;
+use crate::records::Records;
 use crate::settings::Store;
 
 pub use disk::MacDisk;
@@ -30,6 +31,7 @@ pub use window_place::remember_window_place;
 pub fn this_mac() -> Option<Mac> {
     let home = env::home_dir()?;
     let settings = home.join("Library/Application Support/midden/settings.toml");
+    let records = home.join("Library/Application Support/midden/scan-history.toml");
     let log = home.join("Library/Logs/midden/midden.log");
     // Worth knowing, but no reason not to start.
     let log = match log::start(&log) {
@@ -43,6 +45,7 @@ pub fn this_mac() -> Option<Mac> {
         log,
         store: Store::new(settings),
         scans: Cache::new(home.join("Library/Caches/midden")),
+        records: Records::new(records),
         home,
         disk: &MacDisk,
         drives: volumes::drives,

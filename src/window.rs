@@ -13,7 +13,7 @@ use eframe::egui::{self, Ui, Vec2};
 
 use self::bottom::legend;
 use self::on_map::{LaidOut, Look};
-use crate::banner::Banner;
+use crate::banner::{Banner, Clicked};
 use crate::changes::Changes;
 use crate::disk::{Disk, Space};
 use crate::layout::Rest;
@@ -38,6 +38,7 @@ pub enum Wish {
     Find,
     About,
     HelpFinding,
+    ScanHistory,
     Refresh,
     /// Stops the scan or refresh.
     Stop,
@@ -65,11 +66,10 @@ pub struct News {
     /// The drive or folder that was scanned, and when.
     pub name: String,
     pub scanned: String,
-    /// Shown across the window. Clicking it refreshes.
+    /// Shown across the window.
     pub banner: Option<Banner>,
-    /// What is going on, at the bottom.
-    pub progress: Option<String>,
-    pub can_stop: bool,
+    /// What was last done, at the bottom.
+    pub notice: Option<String>,
     pub problem: Option<String>,
 }
 
@@ -225,20 +225,17 @@ impl Window {
             self.view.show(tree, folder);
         }
         wish = wish.or(path.inner.wish);
-        if let Some(banner) = &news.banner
-            && banner.draw(ui)
-        {
-            wish = Some(Wish::Refresh);
+        match news.banner.as_ref().and_then(|banner| banner.draw(ui)) {
+            Some(Clicked::Refresh) => wish = Some(Wish::Refresh),
+            Some(Clicked::Stop) => wish = Some(Wish::Stop),
+            None => {}
         }
         let folder = self.view.folder();
         if self.search.draw(ui, tree, folder, &mut settings.searches) {
             wish = Some(Wish::HelpFinding);
         }
         self.let_go_of_unfound();
-        let status = egui::Panel::bottom("status").show(ui, |ui| self.status(ui, tree, news));
-        if status.inner {
-            wish = Some(Wish::Stop);
-        }
+        egui::Panel::bottom("status").show(ui, |ui| self.status(ui, tree, news));
         legend(ui, settings.colour_by);
         let in_list = self.list(ui, tree, settings, news);
         let rests = match news.space {

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.24
+
+### Added
+
+- **Scan History**, from the date at the top right of the map, the start screen, the View menu or `Shift-Command-Y`: every scan with when it was, how long it took, files a second, size, the change since the last one, free space and what couldn't be read. Pick one drive or folder for a chart of its size over time. The last 1,000 scans are kept
+
+### Changed
+
+- How a scan is going is now in a blue bar across the top, for a first scan as well as a refresh. It fills up as the scan goes, says how much is done and about how long is left, and has the Stop button. It used to be in small grey text at the bottom, away from the bar that said a refresh was going on. The bar is still yellow when the map is from a saved scan
+- midden has no `unsafe` code of its own any more, and the compiler now refuses it. Folders are read with Rust's standard library, and the drives come from macOS's `df` and `mount`
+- Quick Look opens in a window of its own, which macOS's `qlmanage` shows, in place of the panel the Finder uses
+
 ## 0.0.23
 
 ### Changed

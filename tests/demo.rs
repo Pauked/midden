@@ -66,12 +66,12 @@ fn opens_a_saved_scan_and_refreshes_it_on_the_demo_date() -> TestResult {
     harness.get_by_label(text).click();
     harness.run_steps(3);
     // It changes colour until the new scan is there.
-    let refreshing = "Refreshing… Still showing the scan from 31 October, 09:05";
-    assert!(harness.query_by_label(refreshing).is_some());
-    assert!(has_colour(&harness, banner::REFRESHING));
+    let refreshing = "Still showing the scan from 31 October, 09:05";
+    assert!(harness.query_by_label_contains(refreshing).is_some());
+    assert!(has_colour(&harness, banner::WORKING));
     assert!(!has_colour(&harness, banner::OLD));
     wait(&mut harness);
-    assert!(!has_colour(&harness, banner::REFRESHING));
+    assert!(!has_colour(&harness, banner::WORKING));
     assert!(
         harness
             .query_by_label_contains("Click to refresh")
@@ -393,7 +393,10 @@ fn a_scan_says_how_many_items_there_are_to_get_through() -> TestResult {
     harness.state_mut().open(Path::new("/Volumes/Photos"));
     harness.run_steps(3);
     assert!(is_counting(&harness, "Scanning: "));
+    assert!(has_colour(&harness, banner::WORKING));
+    assert!(has_colour(&harness, banner::DONE));
     wait(&mut harness);
+    assert!(!has_colour(&harness, banner::WORKING));
     harness.state_mut().open(Path::new("/Users/alex/Developer"));
     harness.run_steps(3);
     assert!(harness.query_by_label_contains("Scanning: ").is_some());

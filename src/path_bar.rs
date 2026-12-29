@@ -1,7 +1,7 @@
 //! What was scanned, and the path from there to the folder on show. Each part
 //! is a way back up, and has the same menu as an item on the map.
 
-use eframe::egui::{Align, Button, Layout, Response, RichText, ScrollArea, Ui};
+use eframe::egui::{Align, Button, CursorIcon, Layout, Response, RichText, ScrollArea, Ui};
 
 use crate::item_menu;
 use crate::size;
@@ -11,12 +11,12 @@ use crate::window::{News, Wish};
 /// The same whatever is in it, so the map stays put.
 const HEIGHT: f32 = 24.0;
 
-/// What was done with a part of the path.
+/// What was clicked.
 #[derive(Default)]
 pub struct Picked {
-    /// It was clicked.
+    /// A part of the path.
     pub folder: Option<NodeId>,
-    /// Something in its menu was.
+    /// Something in its menu, or the date of the scan.
     pub wish: Option<Wish>,
 }
 
@@ -26,7 +26,7 @@ pub fn draw(ui: &mut Ui, tree: &Tree, folder: NodeId, news: &News) -> Picked {
         Layout::right_to_left(Align::Center),
         |ui| {
             ui.set_height(HEIGHT);
-            ui.weak(&news.scanned);
+            let asks_for_history = !news.scanned.is_empty() && date(ui, &news.scanned);
             if let Some(space) = news.space {
                 ui.add_space(8.0);
                 ui.label(format!(
@@ -35,13 +35,26 @@ pub fn draw(ui: &mut Ui, tree: &Tree, folder: NodeId, news: &News) -> Picked {
                     size::format(space.total)
                 ));
             }
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                parts(ui, tree, folder, news)
-            })
-            .inner
+            let from_left = Layout::left_to_right(Align::Center);
+            let mut picked = ui
+                .with_layout(from_left, |ui| parts(ui, tree, folder, news))
+                .inner;
+            if asks_for_history {
+                picked.wish = Some(Wish::ScanHistory);
+            }
+            picked
         },
     )
     .inner
+}
+
+/// When the scan was made. `true` when it is clicked, to see the others.
+fn date(ui: &mut Ui, scanned: &str) -> bool {
+    let button = Button::new(RichText::new(scanned).weak()).frame_when_inactive(false);
+    ui.add(button)
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text("Show the scan history")
+        .clicked()
 }
 
 fn parts(ui: &mut Ui, tree: &Tree, folder: NodeId, news: &News) -> Picked {

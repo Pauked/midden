@@ -1,5 +1,5 @@
 //! The lines at the bottom: what the colours mean, and what is under the
-//! pointer or going on.
+//! pointer.
 
 use eframe::egui::{self, Sense, Ui};
 
@@ -10,18 +10,15 @@ use crate::size;
 use crate::tree::{NodeId, Tree};
 
 impl Window {
-    /// `true` if it is asked to stop.
-    pub(super) fn status(&self, ui: &mut Ui, tree: &Tree, news: &News) -> bool {
+    pub(super) fn status(&self, ui: &mut Ui, tree: &Tree, news: &News) {
         let files = format!("{} files", size::count(tree.files()));
-        let mut stops = false;
         ui.horizontal(|ui| {
             if let Some(problem) = &news.problem {
                 ui.colored_label(ui.visuals().error_fg_color, problem);
                 ui.separator();
             }
-            if let Some(progress) = &news.progress {
-                ui.label(progress);
-                stops = news.can_stop && ui.small_button("Stop").clicked();
+            if let Some(notice) = &news.notice {
+                ui.label(notice);
                 ui.separator();
             }
             let is_several = self.view.selection.is_several();
@@ -60,7 +57,6 @@ impl Window {
                 ui.label(parts.join(", "));
             }
         });
-        stops
     }
 }
 

@@ -3,6 +3,7 @@
 //! and it never opens another program.
 
 mod contents;
+mod past;
 
 use std::collections::VecDeque;
 use std::fs;
@@ -14,6 +15,7 @@ use std::time::{Duration, SystemTime};
 use crate::app::Mac;
 use crate::cache::Cache;
 use crate::disk::{self, Disk, Drive, Space};
+use crate::records::Records;
 use crate::scan::ScanError;
 use crate::settings::{Settings, SettingsError, Store};
 use crate::tree::{NodeId, SharedTree, Tree};
@@ -51,6 +53,8 @@ pub fn mac(folder: &Path) -> Result<Mac, DemoError> {
     });
     let disk = SharedTree::new(disk);
     scans.save(&disk, 0, space, time(LAST_SCAN))?;
+    let records = Records::new(folder.join("scan-history.toml"));
+    records.replace(past::records(&disk.read()))?;
     let store = Store::new(folder.join("settings.toml"));
     let home = PathBuf::from(HOME);
     store.save(&Settings {
@@ -61,6 +65,7 @@ pub fn mac(folder: &Path) -> Result<Mac, DemoError> {
         home,
         store,
         scans,
+        records,
         disk: &DemoDisk,
         drives,
         choose_folder: || None,

@@ -36,6 +36,8 @@ pub enum Command {
     QuickLook,
     Trash,
     Settings,
+    /// Every scan there has been.
+    ScanHistory,
     ToggleFavourite,
     /// Counting from 0.
     OpenFavourite(usize),
@@ -94,6 +96,7 @@ impl Group {
             | Command::ToggleWholeDisk
             | Command::NextColours
             | Command::Settings
+            | Command::ScanHistory
             | Command::About
             | Command::Shortcuts
             | Command::Help
@@ -284,6 +287,11 @@ const BINDINGS: &[Binding] = &[
         command: Command::Settings,
         keys: &[key(COMMAND, Key::Comma)],
         does: "Show the settings",
+    },
+    Binding {
+        command: Command::ScanHistory,
+        keys: &[key(SHIFT_COMMAND, Key::Y)],
+        does: "Show every scan so far",
     },
     Binding {
         command: Command::Shortcuts,

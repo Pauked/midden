@@ -33,14 +33,26 @@ impl Progress {
     pub fn describe(&self, doing: &str, tree: &Tree) -> String {
         let size = size::format(tree.size(tree.root()));
         let done = tree.places() as u64;
-        // More than there should be, so the total was no good.
-        let Some(items) = self.items.filter(|&items| items >= done) else {
+        let Some(items) = self.items_after(done) else {
             return format!("{doing}: {} files, {size}", size::count(tree.files()));
         };
         let left = left(done, items, self.started.elapsed());
         let left = left.map_or_else(String::new, |left| format!(", {left}"));
         let (done, items) = (size::count(done), about(items));
         format!("{doing}: {done} of about {items} items, {size}{left}")
+    }
+
+    /// How much is done, from 0 to 1, if there is a total to go by.
+    #[must_use]
+    pub fn share(&self, tree: &Tree) -> Option<f32> {
+        let done = tree.places() as u64;
+        let items = self.items_after(done).filter(|&items| items > 0)?;
+        Some((done as f64 / items as f64) as f32)
+    }
+
+    /// The total. If more than that are done, it was no good.
+    fn items_after(&self, done: u64) -> Option<u64> {
+        self.items.filter(|&items| items >= done)
     }
 }
 
@@ -90,13 +102,16 @@ mod tests {
     fn folders_count_as_items_as_they_do_in_the_total() {
         let said = Progress::start(Some(12_920_731)).describe("Scanning", &tree());
         assert_eq!(said, "Scanning: 4 of about 13 million items, 4.0 MB");
+        assert_eq!(Progress::start(Some(16)).share(&tree()), Some(0.25));
     }
 
     #[test]
     fn without_a_total_that_can_be_right_it_counts_files() {
         for items in [None, Some(0), Some(3)] {
-            let said = Progress::start(items).describe("Scanning", &tree());
+            let progress = Progress::start(items);
+            let said = progress.describe("Scanning", &tree());
             assert_eq!(said, "Scanning: 2 files, 4.0 MB");
+            assert_eq!(progress.share(&tree()), None);
         }
     }
 

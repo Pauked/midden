@@ -26,7 +26,9 @@ Nothing is scanned until you pick it, and it is only ever read.
 | Double-click a folder | Show that folder on its own |
 | Pick **Biggest Files** above the list | See the 100 largest files in the folder on show, at any depth. Double-click one to go to its folder |
 | Pick **Changes** above the list, after a refresh | See what is new, gone, bigger or smaller since the scan before, at any depth. A folder with many small changes is listed as one: open it to see them. Anything only moved or renamed is left out |
-| Click **Stop** at the bottom | Stop scanning. After a refresh the old map stays |
+| Click the yellow bar across the top | Scan again. It is there when the map is from a saved scan |
+| Click **Stop** in the blue bar | Stop scanning. After a refresh the old map stays |
+| Click **scanned** and its date, at the top right of the map, or **Scan History** on the start screen or in the View menu | See every scan so far: when, how long it took, how many files a second, its size, and the change since the one before. Pick one drive or folder for a chart of its size |
 | Click **Find** and type part of a name, or endings like `.mkv .mp4` | See what matches in the folder on show, and how much space it takes up. Every word must be in the name, and any one of the endings will do. A folder that matches counts in full |
 | Use `*` for anything and `?` for one character | Say how the whole name goes: `film*.mkv` starts with "film" and ends with ".mkv", `film*` just starts with it. Put a name with spaces in quotes: `"my film*.mkv"` |
 | Click **Recent** beside it | Search for something again, or clear the list. The last 20 that found anything are kept |
@@ -65,6 +67,7 @@ Nothing is scanned until you pick it, and it is only ever read.
 | `Command-E` | Show or hide free space, on a whole drive |
 | `Command-J` | Colour the map by level, size or kind |
 | `Command-,` | Show the settings |
+| `Shift-Command-Y` | Show the scan history |
 | `Control-Command-F` | Fill the screen, or stop |
 | `Command-M`, `Command-W` | Minimise or close the window |
 | `?` or `Command-/` | Show these shortcuts |
@@ -86,8 +89,8 @@ Files you have downloaded count in full, and those left in the cloud count as
 nothing. One scan holds up to about 4.3 billion files and folders; past that it
 stops, says so, and shows what it found.
 
-During a scan of a whole drive, the bottom line says how many of its files and
-folders have been read, out of about how many macOS says there are, and about how
+During a scan of a whole drive, the blue bar across the top fills up as it goes. It
+says how many of the files and folders have been read, out of about how many macOS says there are, and about how
 long is left. A refresh goes by the last scan instead.
 
 A whole drive also shows its free space, and "Not in this scan": space in use
@@ -113,6 +116,10 @@ To scan a folder again from the command line without opening its saved scan:
 ```sh
 /Applications/midden.app/Contents/MacOS/midden --fresh /
 ```
+
+The scan history is in `~/Library/Application Support/midden/scan-history.toml`:
+the last 1,000 scans, with a few numbers for each and no names but that of the
+folder scanned. Stopped scans are listed, but nothing is compared with them.
 
 If something looks wrong, **Help > Show Log in Finder** finds
 `~/Library/Logs/midden/midden.log`: what midden opened, scanned and saved, how

@@ -4,11 +4,13 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use serde::{Deserialize, Serialize};
+
 use crate::scan::ScanError;
 use crate::tree::SharedTree;
 
 /// How big a drive is, and how much of it is free.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Space {
     pub total: u64,
     pub free: u64,

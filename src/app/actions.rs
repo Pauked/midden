@@ -26,6 +26,7 @@ pub(super) enum Action {
     Shortcuts,
     Help(Topic),
     Settings,
+    ScanHistory,
 }
 
 impl App {
@@ -65,6 +66,11 @@ impl App {
             Action::Shortcuts => self.front = Some(Front::Shortcuts),
             Action::Help(topic) => self.front = Some(Front::Help(topic)),
             Action::Settings => self.shows_settings = Some(self.mac.scans.usage()),
+            Action::ScanHistory => {
+                let root = self.session.as_ref().filter(|_| self.screen == Screen::Map);
+                let root = root.map(|session| session.root().to_owned());
+                self.show_records(root.as_deref());
+            }
         }
     }
 

@@ -32,6 +32,8 @@ mod options;
 mod path_bar;
 mod progress;
 pub mod query;
+pub mod records;
+mod records_window;
 mod rest;
 mod row;
 pub mod scan;

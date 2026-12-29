@@ -102,7 +102,7 @@ const FINDING: &[Part] = &[
 
 const SPACE: &[Part] = &[
     Part::Text(
-        "While a drive is scanned, the bottom line says how many of its files and folders have been read, and about how long is left. Stop beside it (Command-.) gives up: after a refresh the old map stays.",
+        "While a drive is scanned, the blue bar across the top fills up, and says how many of its files and folders have been read and about how long is left. Stop at the end of it (Command-.) gives up: after a refresh the old map stays.",
     ),
     Part::Text(
         "A whole drive also shows its free space, and \"Not in this scan\": space in use that the scan didn't find. That is snapshots, other volumes that share the disk, and folders midden may not read.",
@@ -134,14 +134,17 @@ const KEPT: &[Part] = &[
     Part::Text("All of this stays on this Mac. midden sends nothing anywhere."),
     Part::Table(&[
         (
-            "Settings, favourites, searches",
+            "Settings, favourites, searches, scan history",
             "~/Library/Application Support/midden",
         ),
         ("The latest scans", "~/Library/Caches/midden"),
         ("A log of what midden did", "~/Library/Logs/midden"),
     ]),
     Part::Text(
-        "A scan is kept so that it can be shown again without waiting, with a list of what had changed since the one before. The bar across the top says how old it is, and clicking it scans again. The last ten folders are kept.",
+        "A scan is kept so that it can be shown again without waiting, with a list of what had changed since the one before. The yellow bar across the top says how old it is, and clicking it scans again. The last ten folders are kept.",
+    ),
+    Part::Text(
+        "Scan History lists the last 1,000 scans: when, how long each took, and what it came to. Click the date at the top right of the map to see it, or press Shift-Command-Y. Pick one drive or folder to see how its size has changed. It has no names in it but those of the folders you scanned.",
     ),
     Part::Text(
         "The scans and the log hold the names of your files and folders. You can delete them at any time.",

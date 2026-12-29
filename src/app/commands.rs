@@ -21,6 +21,7 @@ impl App {
             | Command::GoToFolder
             | Command::OpenFavourite(_)
             | Command::Settings
+            | Command::ScanHistory
             | Command::About
             | Command::Shortcuts
             | Command::Help => true,
@@ -110,6 +111,7 @@ impl App {
             Command::Help if self.is_typing => Some(Action::Help(Topic::Finding)),
             Command::Help => Some(Action::Help(Topic::Map)),
             Command::Settings => Some(Action::Settings),
+            Command::ScanHistory => Some(Action::ScanHistory),
             Command::ShowLog => self.mac.log.clone().map(Action::Reveal),
             Command::OpenFavourite(index) => {
                 let favourite = self.settings.favourites.get(index);

@@ -1,21 +1,30 @@
 //! The drives that can be scanned, and how full they are.
 
-use std::ffi::{CStr, OsStr};
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::ptr;
+use std::process::Command;
 
 use crate::disk::Drive;
 use crate::scan::SECOND_VIEW;
 
 const VOLUMES: &str = "/Volumes";
+const KILOBYTE: u64 = 1024;
 
 /// The main disk, then the others by name. Asks only for what macOS already
 /// knows, so a sleeping drive is not woken.
 #[must_use]
 pub fn drives() -> Vec<Drive> {
-    let mut drives: Vec<Drive> = mounted().iter().filter_map(drive).collect();
+    let mounts = output_of(&mut Command::new("/sbin/mount"));
+    let mut drives: Vec<Drive> = mounted()
+        .into_iter()
+        .filter(|volume| is_listed(&volume.path, &mounts))
+        .map(|volume| Drive {
+            name: name(&volume.path),
+            path: volume.path,
+            total: volume.total,
+            free: volume.free,
+        })
+        .collect();
     drives.sort_by_key(|drive| (drive.path != Path::new("/"), drive.name.to_lowercase()));
     drives
 }
@@ -26,11 +35,9 @@ pub fn drives() -> Vec<Drive> {
 pub fn items(root: &Path) -> Option<u64> {
     let volumes = mounted();
     let items_at = |path: &Path| {
-        let volume = volumes
-            .iter()
-            .find(|volume| mounted_at(volume).as_deref() == Some(path))?;
+        let volume = volumes.iter().find(|volume| volume.path == path)?;
         // Some kinds of drive don't say.
-        Some(volume.f_files.saturating_sub(volume.f_ffree)).filter(|&items| items > 0)
+        Some(volume.items).filter(|&items| items > 0)
     };
     let items = items_at(root)?;
     let rest = match root == Path::new("/") {
@@ -51,51 +58,77 @@ pub fn is_connected(path: &Path, drives: &[Drive]) -> bool {
     })
 }
 
-fn mounted() -> Vec<libc::statfs> {
-    // SAFETY: with no buffer it only returns how many there are.
-    let count = unsafe { libc::getfsstat(ptr::null_mut(), 0, libc::MNT_NOWAIT) };
-    // A few spare, in case one is mounted in between.
-    let room = usize::try_from(count).unwrap_or(0) + 4;
-    let mut mounted: Vec<libc::statfs> = Vec::with_capacity(room);
-    let Ok(bytes) = i32::try_from(room * size_of::<libc::statfs>()) else {
-        return Vec::new();
-    };
-    // SAFETY: the buffer has room for `bytes`, and the call fills in as many
-    // whole entries as it returns.
-    unsafe {
-        let filled = libc::getfsstat(mounted.as_mut_ptr(), bytes, libc::MNT_NOWAIT);
-        mounted.set_len(usize::try_from(filled).unwrap_or(0).min(room));
-    }
-    mounted
+/// A volume that is in use, as `df` describes it.
+#[derive(Debug, PartialEq, Eq)]
+struct Volume {
+    path: PathBuf,
+    total: u64,
+    free: u64,
+    items: u64,
 }
 
-fn mounted_at(volume: &libc::statfs) -> Option<PathBuf> {
-    // The bytes are the same whether or not they are signed.
-    let path: Vec<u8> = volume.f_mntonname.iter().map(|&c| c as u8).collect();
-    let path = CStr::from_bytes_until_nul(&path).ok()?;
-    Some(PathBuf::from(OsStr::from_bytes(path.to_bytes())))
+/// `-n` is for what macOS already knows, `-k` for sizes in kilobytes, and `-i`
+/// for the number of items.
+fn mounted() -> Vec<Volume> {
+    let table = output_of(Command::new("/bin/df").arg("-nki"));
+    table.lines().filter_map(volume).collect()
 }
 
-fn drive(volume: &libc::statfs) -> Option<Drive> {
-    let path = mounted_at(volume)?;
-    if !is_listed(&path, volume.f_flags) {
-        return None;
+/// Empty if it can't be run, so there are no drives to list.
+fn output_of(command: &mut Command) -> String {
+    match command.output() {
+        Ok(output) => String::from_utf8_lossy(&output.stdout).into_owned(),
+        Err(error) => {
+            tracing::warn!(%error, "can't ask macOS about the drives");
+            String::new()
+        }
     }
-    let block = u64::from(volume.f_bsize);
-    Some(Drive {
-        name: name(&path),
-        path,
-        total: volume.f_blocks * block,
-        free: volume.f_bavail * block,
+}
+
+/// Reads a line of `df`: what is mounted, its size, used, free and percentage
+/// full, its items, room for more and their percentage, and where it is. The
+/// first and last can have spaces in them. The heading has no numbers, so it is
+/// passed over.
+fn volume(line: &str) -> Option<Volume> {
+    let (sizes, rest) = line.split_once("% ")?;
+    // From the right: percentage full, free, used and size.
+    let mut sizes = sizes.split_whitespace().rev().skip(1);
+    let free: u64 = sizes.next()?.parse().ok()?;
+    let _used: u64 = sizes.next()?.parse().ok()?;
+    let total: u64 = sizes.next()?.parse().ok()?;
+    let (items, rest) = next_word(rest)?;
+    let (_room, rest) = next_word(rest)?;
+    let (_percentage, path) = next_word(rest)?;
+    Some(Volume {
+        path: PathBuf::from(path.trim_start()),
+        total: total * KILOBYTE,
+        free: free * KILOBYTE,
+        items: items.parse().ok()?,
     })
+}
+
+fn next_word(text: &str) -> Option<(&str, &str)> {
+    text.trim_start().split_once(' ')
 }
 
 /// Leaves out the system's own volumes, and discs and disk images, which have
 /// nothing to clear. The main disk is always listed, though macOS keeps its
-/// system half read-only.
-fn is_listed(path: &Path, flags: u32) -> bool {
-    let is_set = |flag: i32| flags & flag.cast_unsigned() != 0;
-    path == Path::new("/") || !(is_set(libc::MNT_DONTBROWSE) || is_set(libc::MNT_RDONLY))
+/// system half read-only. `mounts` is what `mount` says, with a line for each:
+/// `/dev/disk4s1 on /Volumes/Photos (apfs, local, journaled)`.
+fn is_listed(path: &Path, mounts: &str) -> bool {
+    if path == Path::new("/") {
+        return true;
+    }
+    let place = format!(" on {}", path.display());
+    let options = mounts.lines().find_map(|line| {
+        let (mount, options) = line.strip_suffix(')')?.rsplit_once(" (")?;
+        mount.ends_with(&place).then_some(options)
+    });
+    options.is_some_and(|options| {
+        !options
+            .split(", ")
+            .any(|option| option == "nobrowse" || option == "read-only")
+    })
 }
 
 /// What to call a drive or folder: the last part of its path, or the main
@@ -122,7 +155,7 @@ fn main_disk_name() -> Option<String> {
 mod tests {
     use std::path::Path;
 
-    use super::{drives, is_connected, is_listed, items};
+    use super::{Volume, drives, is_connected, is_listed, items, volume};
     use crate::disk::Drive;
 
     #[test]
@@ -141,14 +174,42 @@ mod tests {
 
     #[test]
     fn leaves_out_system_volumes_and_discs() {
-        let (hidden, read_only) = (
-            libc::MNT_DONTBROWSE.cast_unsigned(),
-            libc::MNT_RDONLY.cast_unsigned(),
-        );
-        assert!(is_listed(Path::new("/"), read_only));
-        assert!(is_listed(Path::new("/Volumes/Photos"), 0));
-        assert!(!is_listed(Path::new("/Volumes/Disc"), read_only));
-        assert!(!is_listed(Path::new("/System/Volumes/VM"), hidden));
+        let mounts = "\
+/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)
+/dev/disk3s6 on /System/Volumes/VM (apfs, local, noexec, nobrowse)
+/dev/disk5s1 on /Volumes/Disc (hfs, local, read-only, mounted by sam)
+/dev/disk6s1 on /Volumes/Photos (old) (apfs, local, journaled)
+//sam@example.com/films on /Volumes/films (smbfs, nodev, nosuid, mounted by sam)";
+        let is_listed = |path| is_listed(Path::new(path), mounts);
+        assert!(is_listed("/"));
+        assert!(is_listed("/Volumes/Photos (old)"));
+        assert!(is_listed("/Volumes/films"));
+        assert!(!is_listed("/Volumes/Disc"));
+        assert!(!is_listed("/System/Volumes/VM"));
+        // Unplugged since `df` was asked.
+        assert!(!is_listed("/Volumes/Photos"));
+    }
+
+    #[test]
+    fn reads_what_df_says_whatever_the_drive_is_called() {
+        let photos = |path: &str| {
+            Some(Volume {
+                path: path.into(),
+                total: 4096,
+                free: 1024,
+                items: 7,
+            })
+        };
+        let line = "/dev/disk7s1  4  3  1  75%  7  90  8%   /Volumes/Photos";
+        assert_eq!(volume(line), photos("/Volumes/Photos"));
+        let line = "map of photos 4  3  1  75%  7  90  8%   /Volumes/50% of photos";
+        assert_eq!(volume(line), photos("/Volumes/50% of photos"));
+        // There is no percentage for a volume with no room for items.
+        let line = "map auto_home 0  0  0  100%  0  0  -   /System/Volumes/Data/home";
+        assert!(volume(line).is_some_and(|volume| volume.items == 0));
+        let heading =
+            "Filesystem 1024-blocks Used Available Capacity iused ifree %iused  Mounted on";
+        assert_eq!(volume(heading), None);
     }
 
     #[test]

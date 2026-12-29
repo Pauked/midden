@@ -13,6 +13,7 @@ use crate::cache::{Cache, Saved};
 use crate::changes::Changes;
 use crate::disk::Disk;
 use crate::progress::Progress;
+use crate::records::{Record, Records};
 use crate::scan::ScanError;
 use crate::size;
 use crate::tree::{SharedTree, Tree};
@@ -75,7 +76,7 @@ impl Session {
                     self.is_saved_one = true;
                     self.window.show_changes(changes);
                 }
-                None => *self = Self::scan(self.root.clone(), self.cache.clone(), self.disk),
+                None => *self = Self::scan(self.root.clone(), self.kept.clone(), self.disk),
             },
             Some(Work::Refresh(_, tree, worker)) => match result(worker) {
                 Ok(unreadable) => {
@@ -117,7 +118,7 @@ impl Session {
         };
         let (new, cache, root) = (
             Arc::clone(&self.tree),
-            self.cache.clone(),
+            self.kept.scans.clone(),
             self.root.clone(),
         );
         self.comparing = Some(thread::spawn(move || {
@@ -135,7 +136,7 @@ impl Session {
         if let Some(saving) = self.saving.take() {
             let _ = saving.join();
         }
-        let (cache, tree) = (self.cache.clone(), Arc::clone(&self.tree));
+        let (cache, tree) = (self.kept.scans.clone(), Arc::clone(&self.tree));
         let (unreadable, space) = (self.window.unreadable(), self.space);
         self.saving = Some(thread::spawn(move || {
             let start = Instant::now();
@@ -166,7 +167,12 @@ pub(super) fn start_loading(root: PathBuf, cache: Cache) -> Loader {
     })
 }
 
-pub(super) fn start_scan(disk: &'static dyn Disk, root: PathBuf) -> (Arc<SharedTree>, Worker) {
+/// `records` gets a line about it when it ends.
+pub(super) fn start_scan(
+    disk: &'static dyn Disk,
+    root: PathBuf,
+    records: Records,
+) -> (Arc<SharedTree>, Worker) {
     let tree = Arc::new(SharedTree::new(Tree::new(&root)));
     let worker = thread::spawn({
         let tree = Arc::clone(&tree);
@@ -174,11 +180,42 @@ pub(super) fn start_scan(disk: &'static dyn Disk, root: PathBuf) -> (Arc<SharedT
             let start = Instant::now();
             info!(root = %root.display(), "scan started");
             let result = disk.scan(&root, &tree);
-            log_scan(&root, &tree, &result, start.elapsed());
+            let took = start.elapsed();
+            log_scan(&root, &tree, &result, took);
+            if let Ok(unreadable) = &result
+                && let Err(error) = records.add(record(disk, &root, &tree, unreadable.len(), took))
+            {
+                warn!("can't add to the scan history: {error}");
+            }
             result
         }
     });
     (tree, worker)
+}
+
+fn record(
+    disk: &dyn Disk,
+    root: &Path,
+    tree: &SharedTree,
+    unreadable: usize,
+    took: Duration,
+) -> Record {
+    let since_1970 = disk.now().duration_since(SystemTime::UNIX_EPOCH);
+    let (files, bytes) = {
+        let tree = tree.read();
+        (tree.files(), tree.size(tree.root()))
+    };
+    Record {
+        root: root.to_owned(),
+        time: since_1970.map_or(0, |time| time.as_secs()),
+        seconds: took.as_secs_f64(),
+        files,
+        bytes,
+        unreadable: unreadable as u64,
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        is_stopped: tree.is_stopped(),
+        space: disk.space(root),
+    }
 }
 
 fn log_scan(

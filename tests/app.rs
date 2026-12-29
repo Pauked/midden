@@ -132,9 +132,10 @@ fn the_map_fills_in_during_a_scan_and_keeps_its_place_when_it_ends() {
     let scanning = "Scanning: 3 files, 4.0 MB";
     assert!(harness.query_by_label(scanning).is_some());
 
-    // The map can be zoomed before the scan ends.
-    click(&mut harness, FILMS_TITLE);
-    click(&mut harness, FILMS_TITLE);
+    // The map can be zoomed before the scan ends. It is under the blue strip.
+    let films_title = FILMS_TITLE + vec2(0.0, 30.0);
+    click(&mut harness, films_title);
+    click(&mut harness, films_title);
     let films = Some(PathBuf::from("/disk/films"));
     assert_eq!(harness.state().folder(), films);
 

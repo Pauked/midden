@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::cache::Cache;
 use crate::disk::{Disk, Drive};
+use crate::records::Records;
 use crate::settings::Store;
 use crate::system::MacDisk;
 
@@ -14,6 +15,8 @@ pub struct Mac {
     pub store: Store,
     /// Where the latest scans are kept.
     pub scans: Cache,
+    /// Where there is a line about every scan.
+    pub records: Records,
     pub disk: &'static dyn Disk,
     pub drives: fn() -> Vec<Drive>,
     /// Asks for a folder with the usual window.
@@ -41,6 +44,7 @@ impl Mac {
             home: home.into(),
             store: Store::default(),
             scans: Cache::default(),
+            records: Records::default(),
             disk: &MacDisk,
             drives: Vec::new,
             choose_folder: || None,

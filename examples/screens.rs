@@ -32,12 +32,24 @@ type Window = Harness<'static, App>;
 /// What to do before a picture, starting from the start screen.
 type Prepare = fn(&mut Window);
 
-const SHOTS: [(&str, Prepare); 10] = [
+const SHOTS: [(&str, Prepare); 12] = [
     ("start", |_| {}),
     ("map", |window| {
         open_afresh(window);
     }),
     ("saved-scan", |window| open(window, "/")),
+    ("scanning", |window| {
+        window.state_mut().open(Path::new("/Volumes/Photos"));
+        for _ in 0..100 {
+            thread::sleep(Duration::from_millis(10));
+            window.step();
+        }
+    }),
+    ("scan-history", |window| {
+        open(window, "/");
+        let keys = Modifiers::COMMAND | Modifiers::SHIFT;
+        press(window, keys, Key::Y);
+    }),
     ("kinds", |window| {
         open_afresh(window);
         press(window, Modifiers::COMMAND, Key::J);

@@ -13,13 +13,13 @@ use tracing::{debug, info, warn};
 
 use self::actions::Action;
 pub use self::outside::Mac;
-use crate::cache::Cache;
 use crate::disk::{Disk, Drive};
 use crate::goto::GoTo;
 use crate::help::Topic;
 use crate::keys::Command;
+use crate::records_window::RecordsWindow;
 use crate::search;
-use crate::session::Session;
+use crate::session::{Kept, Session};
 use crate::settings::Settings;
 use crate::swipe::Swipe;
 
@@ -32,6 +32,7 @@ pub struct App {
     front: Option<Front>,
     /// How many scans are saved, and their size, while the settings are shown.
     shows_settings: Option<(usize, u64)>,
+    shows_records: Option<RecordsWindow>,
     swipe: Swipe,
     go_to: GoTo,
     drives: Vec<Drive>,
@@ -80,6 +81,7 @@ impl App {
             screen: Screen::Start,
             front: None,
             shows_settings: None,
+            shows_records: None,
             swipe: Swipe::default(),
             go_to,
             drives: Vec::new(),
@@ -110,7 +112,7 @@ impl App {
         self.open_by(path, Session::scan);
     }
 
-    fn open_by(&mut self, path: &Path, start: fn(PathBuf, Cache, &'static dyn Disk) -> Session) {
+    fn open_by(&mut self, path: &Path, start: fn(PathBuf, Kept, &'static dyn Disk) -> Session) {
         info!(path = %path.display(), "opening");
         let folder = match self.mac.disk.find(path) {
             Ok(folder) => folder,
@@ -122,7 +124,11 @@ impl App {
             self.screen = Screen::Map;
             self.problem = None;
         } else {
-            self.show(start(folder, self.mac.scans.clone(), self.mac.disk));
+            let kept = Kept {
+                scans: self.mac.scans.clone(),
+                records: self.mac.records.clone(),
+            };
+            self.show(start(folder, kept, self.mac.disk));
         }
     }
 
@@ -141,6 +147,7 @@ impl App {
         let is_asking = self.session.as_ref().is_some_and(Session::is_asking);
         self.front.is_some()
             || self.shows_settings.is_some()
+            || self.shows_records.is_some()
             || (is_asking && self.screen == Screen::Map)
     }
 
@@ -195,10 +202,14 @@ impl App {
     }
 
     pub fn draw(&mut self, ui: &mut Ui) {
+        let was_scanning = self.is_scanning();
         if let Some(Err(problem)) = self.session.as_mut().map(Session::finish_work) {
             self.session = None;
             self.screen = Screen::Start;
             self.fail(problem);
+        }
+        if was_scanning && !self.is_scanning() {
+            self.reload_records();
         }
         let theme = self.settings.appearance.theme();
         if ui.ctx().options(|options| options.theme_preference) != theme {
@@ -219,6 +230,7 @@ impl App {
         }
         self.draw_front(ui);
         self.draw_settings(ui);
+        self.draw_records(ui);
         self.update_title(ui);
         self.save_settings(ui);
     }

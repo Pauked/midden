@@ -22,6 +22,7 @@ pub enum Choice {
     Open(PathBuf),
     ChooseFolder,
     Back,
+    ScanHistory,
     About,
     Shortcuts,
     Help,
@@ -74,6 +75,9 @@ impl Start<'_> {
             }
             if self.known.scan.is_some() && button(ui, "Back to Map") {
                 choice = Some(Choice::Back);
+            }
+            if button(ui, "Scan History") {
+                choice = Some(Choice::ScanHistory);
             }
             if button(ui, "About") {
                 choice = Some(Choice::About);

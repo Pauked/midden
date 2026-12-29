@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
-use crate::system::bulk::{Buffer, Entry, Folder, Kind, Listing};
+use crate::system::listing::{self, Entry, Kind, Listing};
 use crate::tree::{FolderId, SharedTree};
 
 /// More than this was no faster on an SSD.
@@ -40,9 +40,7 @@ pub fn scan(root: &Path, tree: &SharedTree) -> Result<Vec<PathBuf>, ScanError> {
         path: root.to_owned(),
         source,
     };
-    let volume = Folder::open(root)
-        .and_then(|folder| folder.volume())
-        .map_err(error)?;
+    let volume = listing::volume(root).map_err(error)?;
 
     let (jobs, waiting) = mpsc::channel();
     let (results, found) = mpsc::channel();
@@ -88,7 +86,6 @@ enum What {
 
 /// Lists folders until there are no more to come.
 fn work(waiting: &Mutex<Receiver<Job>>, results: &Sender<Found>, volume: u64) {
-    let mut buffer = Buffer::default();
     loop {
         let job = waiting
             .lock()
@@ -103,7 +100,7 @@ fn work(waiting: &Mutex<Receiver<Job>>, results: &Sender<Found>, volume: u64) {
                 what: What::Part(part),
             });
         };
-        let what = What::End(list(&job.path, volume, &mut buffer, hand_over));
+        let what = What::End(list(&job.path, volume, hand_over));
         if results.send(Found { job, what }).is_err() {
             return;
         }
@@ -113,11 +110,12 @@ fn work(waiting: &Mutex<Receiver<Job>>, results: &Sender<Found>, volume: u64) {
 fn list(
     path: &Path,
     volume: u64,
-    buffer: &mut Buffer,
     hand_over: impl FnMut(Vec<Entry>),
 ) -> io::Result<Option<Listing>> {
-    let folder = Folder::open(path)?;
-    Ok((folder.volume()? == volume).then(|| folder.list(buffer, hand_over)))
+    if listing::volume(path)? != volume {
+        return Ok(None);
+    }
+    listing::list(path, hand_over).map(Some)
 }
 
 /// Builds the tree from what the threads find, and tells them where to look next.

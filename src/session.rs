@@ -13,23 +13,33 @@ use tracing::{debug, info, warn};
 
 pub use self::work::Worker;
 use self::work::{Work, start_loading, start_scan};
-use crate::banner::Banner;
+use crate::banner::{Banner, Working};
 use crate::cache::Cache;
 use crate::changes::Changes;
 use crate::date;
 use crate::disk::{Disk, Space};
 use crate::keys::Command;
 use crate::progress::Progress;
+use crate::records::Records;
 use crate::settings::Settings;
 use crate::system::MacDisk;
 use crate::trash::Question;
 use crate::tree::{SharedTree, Tree};
 use crate::window::{News, Window, Wish};
 
+/// Where a session keeps what it finds. The default keeps nothing, for tests.
+#[derive(Debug, Clone, Default)]
+pub struct Kept {
+    /// The latest scan of each folder.
+    pub scans: Cache,
+    /// When every scan was, and what it came to.
+    pub records: Records,
+}
+
 pub struct Session {
     root: PathBuf,
     name: String,
-    cache: Cache,
+    kept: Kept,
     disk: &'static dyn Disk,
     tree: Arc<SharedTree>,
     window: Window,
@@ -64,43 +74,43 @@ impl Drop for Session {
 impl Session {
     /// Shows the last scan of `root` if there is one, and scans it if not.
     #[must_use]
-    pub fn open(root: PathBuf, cache: Cache, disk: &'static dyn Disk) -> Self {
-        if cache.saved_at(&root).is_none() {
+    pub fn open(root: PathBuf, kept: Kept, disk: &'static dyn Disk) -> Self {
+        if kept.scans.saved_at(&root).is_none() {
             info!(root = %root.display(), "no saved scan, so scanning");
-            return Self::scan(root, cache, disk);
+            return Self::scan(root, kept, disk);
         }
-        let loader = start_loading(root.clone(), cache.clone());
+        let loader = start_loading(root.clone(), kept.scans.clone());
         let tree = Arc::new(SharedTree::new(Tree::new(root)));
-        Self::with(tree, Some(Work::Load(loader)), cache, disk)
+        Self::with(tree, Some(Work::Load(loader)), kept, disk)
     }
 
     /// Scans `root`, even if there is a saved scan, which the new one replaces
     /// when it ends.
     #[must_use]
-    pub fn scan(root: PathBuf, cache: Cache, disk: &'static dyn Disk) -> Self {
+    pub fn scan(root: PathBuf, kept: Kept, disk: &'static dyn Disk) -> Self {
         let progress = Progress::start(disk.items(&root));
-        let (tree, worker) = start_scan(disk, root);
-        Self::with(tree, Some(Work::Scan(progress, worker)), cache, disk)
+        let (tree, worker) = start_scan(disk, root, kept.records.clone());
+        Self::with(tree, Some(Work::Scan(progress, worker)), kept, disk)
     }
 
     /// Shows a tree while `worker` adds to it.
     #[must_use]
     pub fn watching(tree: Arc<SharedTree>, worker: Worker) -> Self {
         let work = Work::Scan(Progress::start(None), worker);
-        Self::with(tree, Some(work), Cache::default(), &MacDisk)
+        Self::with(tree, Some(work), Kept::default(), &MacDisk)
     }
 
     /// Shows a finished tree.
     #[must_use]
     pub fn showing(tree: Tree) -> Self {
         let tree = Arc::new(SharedTree::new(tree));
-        Self::with(tree, None, Cache::default(), &MacDisk)
+        Self::with(tree, None, Kept::default(), &MacDisk)
     }
 
     fn with(
         tree: Arc<SharedTree>,
         work: Option<Work>,
-        cache: Cache,
+        kept: Kept,
         disk: &'static dyn Disk,
     ) -> Self {
         let is_scanning = matches!(work, Some(Work::Scan(..)));
@@ -113,7 +123,7 @@ impl Session {
             space: disk.space(&root),
             root,
             disk,
-            cache,
+            kept,
             tree,
             window,
             work,
@@ -138,6 +148,11 @@ impl Session {
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     /// The folder on show.
@@ -271,7 +286,8 @@ impl Session {
             info!(root = %self.root.display(), "refreshing");
             // There are probably about as many as last time.
             let progress = Progress::start(Some(self.tree.read().places() as u64));
-            let (tree, worker) = start_scan(self.disk, self.root.clone());
+            let records = self.kept.records.clone();
+            let (tree, worker) = start_scan(self.disk, self.root.clone(), records);
             self.work = Some(Work::Refresh(progress, tree, worker));
             self.problem = None;
         }
@@ -302,22 +318,10 @@ impl Session {
     }
 
     fn news(&self) -> News {
-        let saved_at = self.scanned_at.filter(|_| self.is_saved_one);
-        let banner = saved_at.map(|time| {
-            let date = date::format(time, self.disk.now());
-            match self.work {
-                None => Banner::Old(date),
-                Some(_) => Banner::Refreshing(date),
-            }
-        });
-        let progress = self.work.as_ref().map(|work| match work {
-            Work::Scan(progress, _) => progress.describe("Scanning", &self.tree.read()),
-            Work::Load(_) => "Opening the saved scan".to_owned(),
-            Work::Refresh(progress, tree, _) => progress.describe("Refreshing", &tree.read()),
-        });
+        let date = |time| date::format(time, self.disk.now());
         let scanned = self
             .scanned_at
-            .map(|time| format!("scanned {}", date::format(time, self.disk.now())));
+            .map(|time| format!("scanned {}", date(time)));
         News {
             disk: self.disk,
             name: self.name.clone(),
@@ -325,10 +329,40 @@ impl Session {
             trashed: self.trashed,
             now: self.disk.now(),
             scanned: scanned.unwrap_or_default(),
-            banner,
-            can_stop: self.can_stop(),
-            progress: progress.or_else(|| self.notice.clone()),
+            banner: self.banner(),
+            notice: self.notice.clone(),
             problem: self.problem.clone(),
         }
+    }
+
+    /// How the work is going, or that the map is from a saved scan.
+    fn banner(&self) -> Option<Banner> {
+        let date = |time| date::format(time, self.disk.now());
+        let describe = |doing: &str, progress: &Progress, tree: &Tree| Working {
+            text: progress.describe(doing, tree),
+            done: progress.share(tree),
+            can_stop: true,
+        };
+        let working = match &self.work {
+            None => {
+                let saved_at = self.scanned_at.filter(|_| self.is_saved_one);
+                return saved_at.map(|time| Banner::Old(date(time)));
+            }
+            Some(Work::Load(_)) => Working {
+                text: "Opening the saved scan".to_owned(),
+                done: None,
+                can_stop: false,
+            },
+            Some(Work::Scan(progress, _)) => describe("Scanning", progress, &self.tree.read()),
+            Some(Work::Refresh(progress, tree, _)) => {
+                let mut working = describe("Refreshing", progress, &tree.read());
+                if let Some(time) = self.scanned_at {
+                    let still = format!(". Still showing the scan from {}", date(time));
+                    working.text.push_str(&still);
+                }
+                working
+            }
+        };
+        Some(Banner::Working(working))
     }
 }

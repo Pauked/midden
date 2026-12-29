@@ -5,7 +5,7 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
-use midden::mac::bulk::{Buffer, Folder, PART};
+use midden::mac::listing::{self, PART};
 use midden::scan::{self, ScanError};
 use midden::tree::{NodeId, SharedTree, Tree};
 use tempfile::tempdir;
@@ -142,7 +142,7 @@ fn a_very_full_folder_is_handed_over_in_parts_with_nothing_missed() -> TestResul
         symlink(&file, disk.path().join(number.to_string()))?;
     }
     let mut parts = Vec::new();
-    let end = Folder::open(disk.path())?.list(&mut Buffer::default(), |part| parts.push(part));
+    let end = listing::list(disk.path(), |part| parts.push(part))?;
     assert!(!end.is_partial);
     assert!(!parts.is_empty());
     let names: HashSet<_> = parts.iter().flatten().chain(&end.entries).collect();
