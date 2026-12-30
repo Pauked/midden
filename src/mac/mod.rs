@@ -2,6 +2,7 @@
 //! menus, the Trash and the Finder. The rest of midden knows it as `system`.
 
 pub mod apps;
+pub mod connection;
 mod disk;
 mod finder;
 mod language;
@@ -13,6 +14,7 @@ pub mod volumes;
 mod window_place;
 
 use std::env;
+use std::path::{Path, PathBuf};
 
 use crate::app::Mac;
 use crate::cache::Cache;
@@ -32,15 +34,7 @@ pub fn this_mac() -> Option<Mac> {
     let home = env::home_dir()?;
     let settings = home.join("Library/Application Support/midden/settings.toml");
     let records = home.join("Library/Application Support/midden/scan-history.toml");
-    let log = home.join("Library/Logs/midden/midden.log");
-    // Worth knowing, but no reason not to start.
-    let log = match log::start(&log) {
-        Ok(()) => Some(log),
-        Err(error) => {
-            eprintln!("can't write {}: {error}", log.display());
-            None
-        }
-    };
+    let log = start_log(&home);
     Some(Mac {
         log,
         store: Store::new(settings),
@@ -60,4 +54,17 @@ pub fn this_mac() -> Option<Mac> {
         trash: finder::trash,
         choose_folder: || rfd::FileDialog::new().pick_folder(),
     })
+}
+
+/// Where the log is, once it has been started. Without one midden still works.
+#[must_use]
+pub fn start_log(home: &Path) -> Option<PathBuf> {
+    let log = home.join("Library/Logs/midden/midden.log");
+    match log::start(&log) {
+        Ok(()) => Some(log),
+        Err(error) => {
+            eprintln!("can't write {}: {error}", log.display());
+            None
+        }
+    }
 }

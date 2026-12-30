@@ -38,6 +38,8 @@ mod records_window;
 mod rest;
 mod row;
 pub mod scan;
+pub mod scan_file;
+pub mod scan_mode;
 mod search;
 pub mod selection;
 pub mod session;

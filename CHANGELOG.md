@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.28
+
+### Added
+
+- `midden scan <folder> --to <file>` scans a folder or drive with no window, and saves a record of it to a file you name. It is for keeping a list of what is on a drive in case the drive fails, and can be run on a schedule. The file is compressed, only you can read it, and it has the length of every file and every name of one with several hard links, which the window's own saved scans leave out
+- A scan that fails never harms the last good one. If the drive isn't connected or goes away, the scan is stopped, or there is nothing to save, midden says why, exits with an error and leaves the file as it was. It also won't replace a scan of another folder, or a file that isn't a scan
+- It says how many files and folders couldn't be read, names them with `--list-unreadable`, and warns if it is running without Full Disk Access
+
 ## 0.0.27
 
 ### Changed

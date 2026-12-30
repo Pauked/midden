@@ -36,6 +36,8 @@ pub enum Kind {
     File {
         /// Bytes used on disk.
         size: u64,
+        /// How long it is, which can be more or less than that.
+        length: u64,
         links: u64,
         id: u64,
         /// When it was last changed, in seconds since 1970.
@@ -118,6 +120,7 @@ fn kind(metadata: &Metadata, volume: u64) -> Kind {
     }
     Kind::File {
         size: metadata.st_blocks() * BLOCK,
+        length: metadata.len(),
         links: metadata.st_nlink(),
         id: metadata.st_ino(),
         // Before 1970 it is negative, which a disk only says by mistake.

@@ -1,5 +1,7 @@
 //! The folders and files found on a disk, with sizes added up and sorted.
 
+mod details;
+
 use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -69,6 +71,8 @@ pub struct Tree {
     names: Vec<u8>,
     /// What is directly inside each folder.
     contents: Vec<Vec<NodeId>>,
+    /// How long each file is, in the order of `nodes`, if that is wanted.
+    lengths: Option<Vec<u64>>,
     /// The most items it holds, the root among them.
     most: usize,
 }
@@ -104,6 +108,7 @@ impl Tree {
             }],
             names: root_name.as_ref().as_bytes().to_vec(),
             contents: vec![Vec::new()],
+            lengths: None,
             most: most.clamp(1, MOST),
         }
     }
@@ -409,6 +414,14 @@ impl SharedTree {
     /// waiting, so hold this only briefly during one.
     pub fn read(&self) -> RwLockReadGuard<'_, Tree> {
         self.tree.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The tree itself, once nothing else has it.
+    #[must_use]
+    pub fn into_inner(self) -> Tree {
+        self.tree
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Tells the thread that is adding to it that nobody is watching any more.

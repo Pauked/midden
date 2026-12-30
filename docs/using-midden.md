@@ -113,15 +113,70 @@ The latest scan of each of the last ten folders is kept in
 `~/Library/Caches/midden`, to show again without waiting, with what had changed
 since the one before. These files hold the
 names of your files, so only you can read them. They can be deleted at any time.
-To scan a folder again from the command line without opening its saved scan:
+To scan a folder again [from Terminal](#from-terminal) without opening its saved
+scan:
 
 ```sh
-/Applications/midden.app/Contents/MacOS/midden --fresh /
+midden --fresh /
 ```
 
 The scan history is in `~/Library/Application Support/midden/scan-history.toml`:
 the last 1,000 scans, with a few numbers for each and no names but that of the
 folder scanned. Stopped scans are listed, but nothing is compared with them.
+
+## From Terminal
+
+The program is inside the app. To be able to type just `midden`, do this once,
+then open a new Terminal window:
+
+```sh
+echo 'alias midden=/Applications/midden.app/Contents/MacOS/midden' >> ~/.zshrc
+```
+
+`midden --help` lists what it can do.
+
+## Keeping a record of a drive
+
+If a drive fails, a scan of it may be the only list of what was on it. This scans
+one [from Terminal](#from-terminal), with no window, and saves the result to a
+file:
+
+```sh
+midden scan /Volumes/Photos --to ~/Documents/photos.scan
+```
+
+- **Keep it on another drive** from the one it is a record of. The folder it goes
+  in must be there already.
+- It is separate from the window's saved scans and the scan history. midden never
+  tidies it away, and the window can't open one yet.
+- It is compressed, and holds the name, size and date of everything in the folder,
+  so only you can read it. If the drive it goes on can't keep it private, nothing
+  is saved.
+- **If anything goes wrong, a file already there is left as it was**, and midden
+  exits with an error: the drive isn't connected or goes away, the scan is
+  stopped, or there is nothing in the folder.
+- It replaces only a scan of the same folder. For anything else, use another name.
+- Files and folders that couldn't be read are counted, but don't stop it being
+  saved. `--list-unreadable` names them.
+- A folder called `scan` can still be opened in the window: `midden ./scan`.
+
+To run it on a schedule with `launchd`, write every path in full, as it knows
+nothing of `midden` on its own or of `~`:
+
+```xml
+<key>ProgramArguments</key>
+<array>
+  <string>/Applications/midden.app/Contents/MacOS/midden</string>
+  <string>scan</string>
+  <string>/Volumes/Photos</string>
+  <string>--to</string>
+  <string>/Users/you/Documents/photos.scan</string>
+</array>
+```
+
+midden then has the Full Disk Access you gave the app. From Terminal it has
+Terminal's instead, which may be less, and then it misses files. It warns you if
+it has none.
 
 ## If something looks wrong
 

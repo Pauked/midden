@@ -1,19 +1,26 @@
 use std::env;
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use eframe::egui;
 use midden::app::{App, Mac};
 use midden::config::{Config, Environment};
 use midden::demo;
-use midden::system::{Menus, name_of_trash, remember_window_place, this_mac};
-use midden::words;
+use midden::system::{Menus, name_of_trash, remember_window_place, start_log, this_mac};
+use midden::{scan, scan_mode, words};
 
 /// See what is filling a disk, as one picture.
 #[derive(Parser)]
-#[command(version)]
+#[command(
+    version,
+    args_conflicts_with_subcommands = true,
+    disable_help_subcommand = true
+)]
 struct Args {
+    #[command(subcommand)]
+    task: Option<Task>,
     /// The folder or disk to look at, instead of picking one in the window. It
     /// is only read. Nothing is moved to the Trash without asking.
     folder: Option<PathBuf>,
@@ -26,8 +33,36 @@ struct Args {
     config: Option<PathBuf>,
 }
 
+/// What midden does without a window.
+#[derive(Subcommand)]
+enum Task {
+    /// Scan a folder or drive and save a record of it, with no window.
+    ///
+    /// The file has the name, size and date of everything in the folder. If the
+    /// scan fails, any file already there is left as it was.
+    Scan {
+        /// The folder or drive to scan. It is only read.
+        folder: PathBuf,
+        /// The file to save to. It can replace only a scan of the same folder,
+        /// and the folder it goes in must be there.
+        #[arg(long, value_name = "FILE")]
+        to: PathBuf,
+        /// Name each file and folder that couldn't be read, not only how many.
+        #[arg(long)]
+        list_unreadable: bool,
+    },
+}
+
 fn main() -> Result<()> {
     let args = Args::parse();
+    if let Some(Task::Scan {
+        folder,
+        to,
+        list_unreadable,
+    }) = &args.task
+    {
+        return scan_to_file(folder, to, *list_unreadable);
+    }
     let config = match &args.config {
         Some(path) => Config::load(path)?,
         None => Config::default(),
@@ -69,6 +104,30 @@ fn main() -> Result<()> {
         }),
     )
     .map_err(|error| anyhow!("{error}"))
+}
+
+fn scan_to_file(folder: &Path, to: &Path, list_unreadable: bool) -> Result<()> {
+    let home = env::home_dir().context("can't find your home folder")?;
+    // It has already said so if there can't be one.
+    let _ = start_log(&home);
+    let report = scan_mode::run(folder, to, scan::scan)
+        .inspect_err(|problem| tracing::warn!("nothing was saved: {problem}"))?;
+    let mut out = io::stdout().lock();
+    writeln!(out, "{report}")?;
+    if list_unreadable && !report.unreadable.is_empty() {
+        writeln!(out, "\nCouldn't be read:")?;
+        for path in &report.unreadable {
+            writeln!(out, "{}", path.display())?;
+        }
+    }
+    if report.is_limited {
+        eprintln!(
+            "Warning: midden doesn't have Full Disk Access here, so macOS may have hidden some \
+             files. Turn it on for midden in System Settings > Privacy & Security. From a \
+             terminal, it is the terminal's access that counts."
+        );
+    }
+    Ok(())
 }
 
 /// The app and its menus.

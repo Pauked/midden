@@ -1,6 +1,6 @@
 [package]
 name = "midden"
-version = "0.0.27"
+version = "0.0.28"
 edition = "2024"
 authors = ["Paul Healey"]
 description = "See what is filling a disk, as one picture"
@@ -13,6 +13,7 @@ publish = false
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "system_fonts", "accesskit"] }
+flate2 = "1.1.11"
 jiff = "1.1.1"
 muda = { version = "0.22.3", default-features = false }
 objc2 = { version = "0.6", default-features = false, features = ["std"] }

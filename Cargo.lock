@@ -1666,12 +1666,13 @@ dependencies = [
 
 [[package]]
 name = "midden"
-version = "0.0.27"
+version = "0.0.28"
 dependencies = [
  "anyhow",
  "clap",
  "eframe",
  "egui_kittest",
+ "flate2",
  "image",
  "jiff",
  "muda",

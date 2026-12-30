@@ -148,6 +148,9 @@ const KEPT: &[Part] = &[
         "Scan History lists the last 1,000 scans: when, how long each took, and what it came to. Click the date at the top right of the map to see it, or press Shift-Command-Y. Pick one drive or folder to see how its size has changed. It has no names in it but those of the folders you scanned.",
     ),
     Part::Text(
+        "If a drive fails, a scan may be the only list of what was on it. To keep one in a file of your own, type \"midden scan\" in Terminal, then the drive, \"--to\" and the file. The page on using midden, on GitHub, has an example.",
+    ),
+    Part::Text(
         "The scans and the log hold the names of your files and folders. You can delete them at any time.",
     ),
 ];

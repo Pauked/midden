@@ -22,6 +22,7 @@ people kept.
   they take up between them.
 - **Says what has changed** since the last scan: what is new, gone, bigger or
   smaller.
+- **Keeps a record of a drive** from the command line, in case the drive fails.
 - **Moves things to the Trash**, after asking.
 - **Works from the keyboard**, with the Finder's own shortcuts.
 
@@ -57,13 +58,13 @@ Or build it, with [Rust](https://rustup.rs) installed: `cargo run --release`.
 - **It never deletes.** What you ask it to remove goes to the Trash, after a
   question, and it refuses anything that belongs to macOS.
 - **It sends nothing anywhere.** Its settings, saved scans and log stay on your
-  Mac, readable only by you.
+  Mac, and any record goes only where you say. Only you can read them.
 
 ## More
 
 | Page | Covers |
 |---|---|
-| [Using midden](docs/using-midden.md) | Every click and shortcut, what the sizes mean, and what it keeps |
+| [Using midden](docs/using-midden.md) | Every click and shortcut, what the sizes mean, what it keeps, and keeping a record of a drive |
 | [Working on midden](docs/development.md) | Building and testing it, and the demo |
 | [How SpaceMonger works](docs/how-spacemonger-works.md) | The original's design, and what midden does differently |
 | [Changelog](CHANGELOG.md) | What changed in each version |

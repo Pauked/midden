@@ -33,18 +33,26 @@ pub struct ScanError {
     source: io::Error,
 }
 
+impl ScanError {
+    #[must_use]
+    pub fn new(path: &Path, source: io::Error) -> Self {
+        Self {
+            path: path.to_owned(),
+            source,
+        }
+    }
+}
+
 /// Adds `root` and everything below it on the same volume to `tree`, then sorts
 /// it. Returns the files and folders that could not be read, so are missing
 /// from the sizes. Ends early if the tree is stopped.
 ///
 /// Sizes are the space
 /// used on disk; symbolic links are not followed, and a file or folder with
-/// several hard links is counted once.
+/// several hard links is counted once. Its other names are left out, unless the
+/// tree keeps details.
 pub fn scan(root: &Path, tree: &SharedTree) -> Result<Vec<PathBuf>, ScanError> {
-    let error = |source| ScanError {
-        path: root.to_owned(),
-        source,
-    };
+    let error = |source| ScanError::new(root, source);
     let volume = listing::volume(root).map_err(error)?;
 
     let threads = threads(root, volume);
@@ -206,6 +214,9 @@ impl Collector<'_> {
                     if let Some(folders) = &mut self.folders
                         && !folders.insert(id)
                     {
+                        if tree.has_details() {
+                            tree.add_unknown_folder(job.folder, entry.name);
+                        }
                         continue;
                     }
                     let path = job.path.join(&entry.name);
@@ -216,19 +227,24 @@ impl Collector<'_> {
                 }
                 // Only its name is on this disk, so it is shown empty.
                 Kind::CloudFolder | Kind::OtherVolume => {
-                    tree.add_folder(job.folder, entry.name);
+                    tree.add_unknown_folder(job.folder, entry.name);
                 }
                 Kind::File {
                     size,
+                    length,
                     links,
                     id,
                     modified,
                 } => {
-                    if links > 1 && !self.linked.insert(id) {
+                    let file = if links <= 1 || self.linked.insert(id) {
+                        tree.add_file(job.folder, entry.name, size)
+                    } else if tree.has_details() {
+                        tree.add_other_name(job.folder, entry.name)
+                    } else {
                         continue;
-                    }
-                    let file = tree.add_file(job.folder, entry.name, size);
+                    };
                     tree.set_modified(file, modified);
+                    tree.set_length(file, length);
                 }
                 Kind::Unreadable => self.unreadable.push(job.path.join(&entry.name)),
             }

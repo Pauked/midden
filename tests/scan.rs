@@ -1,15 +1,18 @@
+mod disk_image;
+
 use std::collections::HashSet;
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use midden::mac::listing::{self, Kind, PART};
 use midden::scan::{self, ScanError};
 use midden::tree::{NodeId, SharedTree, Tree};
-use tempfile::{TempDir, tempdir};
+use tempfile::tempdir;
+
+use disk_image::HfsDisk;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -74,45 +77,6 @@ fn counts_a_hard_linked_file_once() -> TestResult {
         space_used(&disk.path().join("one"))?
     );
     Ok(())
-}
-
-/// An empty disk in the older Mac format, HFS+, which is put away when dropped.
-struct HfsDisk {
-    folder: TempDir,
-}
-
-impl HfsDisk {
-    fn new() -> Result<Self, Box<dyn Error>> {
-        let disk = Self { folder: tempdir()? };
-        let image = disk.folder.path().join("disk.dmg");
-        let create = ["create", "-size", "20m", "-fs", "HFS+J", "-volname", "test"];
-        hdiutil(Command::new("hdiutil").args(create).arg(&image))?;
-        let attach = ["attach", "-nobrowse", "-mountpoint"];
-        let mut attach_to = Command::new("hdiutil");
-        hdiutil(attach_to.args(attach).arg(disk.path()).arg(&image))?;
-        Ok(disk)
-    }
-
-    fn path(&self) -> PathBuf {
-        self.folder.path().join("mounted")
-    }
-}
-
-impl Drop for HfsDisk {
-    fn drop(&mut self) {
-        let mut detach = Command::new("hdiutil");
-        if let Err(error) = hdiutil(detach.args(["detach", "-force"]).arg(self.path())) {
-            eprintln!("can't put the test disk away: {error}");
-        }
-    }
-}
-
-fn hdiutil(command: &mut Command) -> TestResult {
-    let output = command.output()?;
-    match output.status.success() {
-        true => Ok(()),
-        false => Err(String::from_utf8_lossy(&output.stderr).into()),
-    }
 }
 
 /// As in a Time Machine backup on HFS+, where a folder that has not changed is
