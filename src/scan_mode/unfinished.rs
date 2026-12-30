@@ -10,7 +10,7 @@ use super::Problem;
 use crate::scan_file::{self, MAGIC};
 
 /// Only the user can read or write it.
-const PRIVATE: u32 = 0o600;
+pub(crate) const PRIVATE: u32 = 0o600;
 
 /// Removed when dropped, unless it was finished. Locked until then, so that two
 /// scans can't write it at once.
@@ -123,15 +123,21 @@ fn open(path: &Path) -> io::Result<File> {
         return Err(io::Error::other("there is something else of that name"));
     }
     file.set_permissions(Permissions::from_mode(PRIVATE))?;
-    // Some drives, such as those made for Windows, take no notice.
-    if file.metadata()?.mode() & 0o077 != 0 {
-        return Err(io::Error::other(
-            "others could read it there, and it has the name of every file",
-        ));
-    }
+    is_private(&file)?;
     file.set_len(0)?;
     io::Seek::rewind(&mut file)?;
     Ok(file)
+}
+
+/// Some drives, such as those made for Windows, take no notice of who may read
+/// a file.
+pub(crate) fn is_private(file: &File) -> io::Result<()> {
+    match file.metadata()?.mode() & 0o077 {
+        0 => Ok(()),
+        _ => Err(io::Error::other(
+            "others could read it there, and it has the names of your files",
+        )),
+    }
 }
 
 fn in_use() -> io::Error {

@@ -178,6 +178,41 @@ midden then has the Full Disk Access you gave the app. From Terminal it has
 Terminal's instead, which may be less, and then it misses files. It warns you if
 it has none.
 
+## Comparing a scan with a backup
+
+This compares a scan with a backup, and lists what is in only one of them, or is
+another size. The drive that was scanned doesn't have to exist any more:
+
+```sh
+midden compare ~/Documents/photos.scan /Volumes/Spare/Photos-Mirror
+```
+
+- The first is a file from `midden scan`, or a scan saved by midden's window. The
+  second is another of those, or a folder, which is scanned now.
+- To compare only part of either, name a folder in it: `--from Dropbox` for the
+  first, `--in Dropbox-Mirror` for the second. The names of the top folders are
+  never compared.
+- Capitals and how accents are written make no difference, as disks and copies
+  change them.
+- Differences are listed by folder, the largest first. A folder that is wholly in
+  only one of them is one line. `--files` lists every file.
+- The list is of your files, so `--to missing.txt` saves it in a new file that
+  only you can read, and prints only the totals.
+
+| It says | For |
+|---|---|
+| Only in the first | What is missing from the second: it isn't there under that name in the same folder |
+| Only in the second | What has been added, or was never in the first. Something moved or renamed is in both of these lists |
+| Different size | A file that is there, but isn't as long |
+| May differ | A file that takes up another amount of space, when a scan doesn't say how long it was. The scans the window saves don't |
+| Can't tell | What one of the scans couldn't read |
+
+It goes by names and sizes. It doesn't open files, so it can't tell if one of the
+same size has other contents, or is only in the cloud.
+
+In a script, it exits with 0 if everything in the first is in the second,
+1 if something isn't or midden can't tell, and 2 if it couldn't do the comparison.
+
 ## If something looks wrong
 
 **Help > Show Log in Finder** finds

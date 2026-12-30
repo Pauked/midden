@@ -18,6 +18,7 @@ use crate::system::connection::{self, Connection};
 use crate::system::volumes;
 use crate::tree::{SharedTree, Tree};
 use unfinished::Unfinished;
+pub(crate) use unfinished::{PRIVATE, is_private};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Problem {
@@ -27,7 +28,7 @@ pub enum Problem {
     NotConnected(PathBuf),
     #[error(transparent)]
     Scan(#[from] ScanError),
-    #[error("can't read {path}, so there is nothing to save", path = .0.display())]
+    #[error("can't read {path}, so there is nothing to go by", path = .0.display())]
     Unreadable(PathBuf),
     #[error("the drive with {path} on it went away during the scan", path = .0.display())]
     WentAway(PathBuf),
@@ -35,7 +36,7 @@ pub enum Problem {
     Stopped,
     #[error("there are too many files and folders to hold")]
     TooFull,
-    #[error("there are no files in {path}, so nothing was saved", path = .0.display())]
+    #[error("there are no files in {path}, so there is nothing to go by", path = .0.display())]
     Empty(PathBuf),
     #[error("{path} isn't a scan that can be replaced: {source}", path = path.display())]
     NotAScan { path: PathBuf, source: io::Error },
@@ -69,43 +70,16 @@ pub fn run(
     scan: impl FnOnce(&Path, &SharedTree) -> Result<Vec<PathBuf>, ScanError>,
 ) -> Result<Report, Problem> {
     let start = Instant::now();
-    let root = root.canonicalize().map_err(|source| Problem::NotThere {
-        path: root.to_owned(),
-        source,
-    })?;
-    if let Some(drive) = connection::left_behind(&root) {
-        return Err(Problem::NotConnected(drive));
-    }
+    let root = find(root)?;
     // Found out now, and not at the end of a long scan.
     let unfinished = Unfinished::start(file, &root)?;
-    let connection = Connection::to(&root).map_err(|source| ScanError::new(&root, source))?;
-
-    tracing::info!(root = %root.display(), "scan to a file started");
-    let tree = SharedTree::new(Tree::new(&root).with_details());
-    let unreadable = scan(&root, &tree)?;
-    if tree.is_stopped() {
-        return Err(Problem::Stopped);
-    }
-    if !connection.has_lasted(&unreadable) {
-        return Err(Problem::WentAway(root));
-    }
-    let tree = tree.into_inner();
-    check(&tree, &unreadable, &root)?;
-
-    let folders = tree.folders().count() as u64;
-    let record = Record {
-        tree,
-        time: SystemTime::now(),
-        space: disk::space(&volumes::drives(), &root),
-        is_limited: connection::lacks_full_disk_access(),
-        unreadable,
-    };
+    let record = record(&root, scan)?;
     unfinished.finish(|to| scan_file::write(&record, to))?;
     let report = Report {
         root,
         file: file.to_owned(),
         files: record.tree.files(),
-        folders,
+        folders: record.tree.folders().count() as u64,
         bytes: record.tree.size(record.tree.root()),
         took: start.elapsed(),
         unreadable: record.unreadable,
@@ -121,6 +95,45 @@ pub fn run(
         "saved a scan to a file"
     );
     Ok(report)
+}
+
+/// The full path of a folder to scan, if it and its drive are there.
+pub fn find(root: &Path) -> Result<PathBuf, Problem> {
+    let root = root.canonicalize().map_err(|source| Problem::NotThere {
+        path: root.to_owned(),
+        source,
+    })?;
+    match connection::left_behind(&root) {
+        Some(drive) => Err(Problem::NotConnected(drive)),
+        None => Ok(root),
+    }
+}
+
+/// Scans a folder from [`find`]. Fails unless it is whole.
+pub fn record(
+    root: &Path,
+    scan: impl FnOnce(&Path, &SharedTree) -> Result<Vec<PathBuf>, ScanError>,
+) -> Result<Record, Problem> {
+    let connection = Connection::to(root).map_err(|source| ScanError::new(root, source))?;
+    tracing::info!(root = %root.display(), "scan without a window started");
+    let tree = SharedTree::new(Tree::new(root).with_details());
+    let unreadable = scan(root, &tree)?;
+    if tree.is_stopped() {
+        return Err(Problem::Stopped);
+    }
+    if !connection.has_lasted(&unreadable) {
+        return Err(Problem::WentAway(root.to_owned()));
+    }
+    let tree = tree.into_inner();
+    check(&tree, &unreadable, root)?;
+    Ok(Record {
+        tree,
+        time: SystemTime::now(),
+        space: disk::space(&volumes::drives(), root),
+        is_limited: connection::lacks_full_disk_access(),
+        unreadable,
+        unnamed: 0,
+    })
 }
 
 /// Whether a finished scan is worth keeping.
@@ -142,19 +155,16 @@ impl Display for Report {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let seconds = self.took.as_secs_f64();
         writeln!(f, "Scanned {} in {seconds:.1} s", self.root.display())?;
-        let (files, folders) = (count(self.files, "file"), count(self.folders, "folder"));
+        let (files, folders) = (
+            size::number_of(self.files, "file"),
+            size::number_of(self.folders, "folder"),
+        );
         let size = size::format(self.bytes);
         writeln!(f, "{files} and {folders}, taking up {size}")?;
         match self.unreadable.len() as u64 {
             0 => writeln!(f, "Everything could be read")?,
-            items => writeln!(f, "{} couldn't be read", count(items, "item"))?,
+            items => writeln!(f, "{} couldn't be read", size::number_of(items, "item"))?,
         }
         write!(f, "Saved to {}", self.file.display())
     }
-}
-
-/// `1 file`, `2,000 files`.
-fn count(number: u64, what: &str) -> String {
-    let s = if number == 1 { "" } else { "s" };
-    format!("{} {what}{s}", size::count(number))
 }

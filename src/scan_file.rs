@@ -8,7 +8,7 @@
 //! it all. gzip has a checksum, so a damaged file is refused.
 
 use std::ffi::{OsStr, OsString};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -18,6 +18,7 @@ use flate2::Compression;
 use flate2::bufread::GzDecoder;
 use flate2::write::GzEncoder;
 
+use crate::cache;
 use crate::disk::Space;
 use crate::tree::{FolderId, NodeId, Tree};
 
@@ -42,6 +43,8 @@ pub struct Record {
     pub is_limited: bool,
     /// The files and folders that could not be read.
     pub unreadable: Vec<PathBuf>,
+    /// How many more there were, in a scan from the window: it doesn't say which.
+    pub unnamed: usize,
 }
 
 /// Writes a record, and returns what it was written to.
@@ -96,8 +99,33 @@ fn kind(tree: &Tree, id: NodeId) -> u8 {
     }
 }
 
-/// Reads a whole record. Fails if any of it is missing or damaged.
+/// Reads a whole record, or a scan saved by the window. Fails if any of it is
+/// missing or damaged.
 pub fn read(file: &Path) -> io::Result<Record> {
+    let mut start = Vec::new();
+    let length = cache::MAGIC.len() as u64;
+    File::open(file)?.take(length).read_to_end(&mut start)?;
+    match start == *cache::MAGIC {
+        true => read_saved(file),
+        false => read_record(file),
+    }
+}
+
+/// The window's scans don't say when they were made, but the file is dated then.
+fn read_saved(file: &Path) -> io::Result<Record> {
+    let time = fs::metadata(file)?.modified()?;
+    let (tree, unnamed, space) = cache::decode(&fs::read(file)?).ok_or_else(damaged)?;
+    Ok(Record {
+        tree,
+        time,
+        space,
+        is_limited: false,
+        unreadable: Vec::new(),
+        unnamed,
+    })
+}
+
+fn read_record(file: &Path) -> io::Result<Record> {
     let mut from = open(file)?;
     let time = take_time(&mut from)?;
     let mut tree = Tree::new(take_text(&mut from)?).with_details();
@@ -122,6 +150,7 @@ pub fn read(file: &Path) -> io::Result<Record> {
         space: (space.total > 0).then_some(space),
         is_limited: is_limited != 0,
         unreadable,
+        unnamed: 0,
     })
 }
 

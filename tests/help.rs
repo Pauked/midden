@@ -48,6 +48,7 @@ fn has_a_page_for_each_question() {
         ("Moving to Trash", "midden never deletes anything"),
         ("What Is Kept", "~/Library/Caches/midden"),
         ("What Is Kept", "midden scan"),
+        ("What Is Kept", "midden compare"),
     ] {
         click(&mut harness, page);
         assert!(says(&harness, text), "{page}");

@@ -11,6 +11,8 @@ pub mod changes;
 mod changes_file;
 mod changes_list;
 mod colour;
+pub mod compare;
+pub mod compare_mode;
 pub mod config;
 pub mod date;
 pub mod demo;

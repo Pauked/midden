@@ -1,6 +1,6 @@
 [package]
 name = "midden"
-version = "0.0.28"
+version = "0.0.29"
 edition = "2024"
 authors = ["Paul Healey"]
 description = "See what is filling a disk, as one picture"
@@ -25,6 +25,7 @@ thiserror = "2.0.24"
 toml = "1.2.3"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["std", "fmt", "registry", "tracing-log"] }
+unicode-normalization = "0.1.26"
 
 [lints.rust]
 unsafe_code = "forbid"

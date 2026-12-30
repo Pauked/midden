@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.29
+
+### Added
+
+- `midden compare <scan> <scan or folder>` lists what is only in a saved scan, what is only in the backup it is compared with, and what is another size, with how many files and how much space, by folder. The drive that was scanned doesn't have to exist any more. It reads files from `midden scan` and scans saved by midden's window
+- `--from` and `--in` pick a folder in each, so that `Dropbox` can be compared with `Dropbox-Mirror`. How accents are written and capitals make no difference
+- What couldn't be read is listed as "Can't tell", never as missing or as safe. A scan from the window doesn't have the length of files, so sizes that don't fit are listed apart, as "May differ"
+- `--files` lists every file, and `--to` saves the list in a new file that only you can read
+
 ## 0.0.28
 
 ### Added

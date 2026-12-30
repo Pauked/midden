@@ -17,7 +17,7 @@ use crate::disk::Space;
 use crate::tree::{FolderId, SharedTree, Tree};
 
 /// Change the number when the layout of the file changes.
-const MAGIC: &[u8] = b"midden scan 3\n";
+pub(crate) const MAGIC: &[u8; 14] = b"midden scan 3\n";
 const EXTENSION: &str = "scan";
 /// What had changed since the scan before, in a file beside it.
 const CHANGES: &str = "changes";
@@ -212,7 +212,7 @@ fn encode(tree: &Tree, unreadable: usize, space: Option<Space>) -> io::Result<Ve
     Ok(bytes)
 }
 
-fn decode(bytes: &[u8]) -> Option<(Tree, usize, Option<Space>)> {
+pub(crate) fn decode(bytes: &[u8]) -> Option<(Tree, usize, Option<Space>)> {
     let (contents, expected) = bytes.split_last_chunk::<8>()?;
     if checksum(contents) != u64::from_le_bytes(*expected) {
         return None;

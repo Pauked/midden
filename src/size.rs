@@ -47,6 +47,19 @@ pub fn count(number: u64) -> String {
     text
 }
 
+/// `1 file`, `2,000 files`.
+#[must_use]
+pub fn number_of(number: u64, what: &str) -> String {
+    let s = if number == 1 { "" } else { "s" };
+    format!("{} {what}{s}", count(number))
+}
+
+/// To the byte: `1,423,563 bytes`.
+#[must_use]
+pub fn exact(bytes: u64) -> String {
+    number_of(bytes, "byte")
+}
+
 #[cfg(test)]
 mod tests {
     use super::{count, format};

@@ -1,11 +1,13 @@
 use std::env;
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use anyhow::{Context, Result, anyhow};
 use clap::{Parser, Subcommand};
 use eframe::egui;
 use midden::app::{App, Mac};
+use midden::compare_mode::{self, Request};
 use midden::config::{Config, Environment};
 use midden::demo;
 use midden::system::{Menus, name_of_trash, remember_window_place, start_log, this_mac};
@@ -51,18 +53,82 @@ enum Task {
         #[arg(long)]
         list_unreadable: bool,
     },
+    /// List what is in only one of a saved scan and a backup, or another size.
+    ///
+    /// The drive that was scanned doesn't have to exist any more. The names of
+    /// the two top folders don't matter, nor do capitals or how accents are
+    /// written. Exits with 0 if everything in the first is in the second, 1 if
+    /// not or if midden can't tell, and 2 if something went wrong.
+    Compare {
+        /// A file from `midden scan`, or one saved by midden's window.
+        #[arg(value_name = "SCAN")]
+        before: PathBuf,
+        /// Another scan, or a folder to scan now. It is only read.
+        #[arg(value_name = "SCAN OR FOLDER")]
+        after: PathBuf,
+        /// Compare only this folder of the first, such as `Dropbox`.
+        #[arg(long = "from", value_name = "FOLDER")]
+        before_folder: Option<PathBuf>,
+        /// Look for it in this folder of the second, such as `Dropbox-Mirror`.
+        #[arg(long = "in", value_name = "FOLDER")]
+        after_folder: Option<PathBuf>,
+        /// List every file, not only the folders they are in.
+        #[arg(long)]
+        files: bool,
+        /// Save the list to a new file that only you can read, and print only the
+        /// totals.
+        #[arg(long, value_name = "FILE")]
+        to: Option<PathBuf>,
+    },
 }
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
     let args = Args::parse();
-    if let Some(Task::Scan {
-        folder,
-        to,
-        list_unreadable,
-    }) = &args.task
-    {
-        return scan_to_file(folder, to, *list_unreadable);
+    let is_comparing = matches!(args.task, Some(Task::Compare { .. }));
+    match run(args) {
+        Ok(code) => code,
+        Err(error) => {
+            // Whoever was reading has seen enough, as `head` has.
+            let is_unread = error.chain().any(|cause| {
+                let cause = cause.downcast_ref::<io::Error>();
+                cause.is_some_and(|cause| cause.kind() == io::ErrorKind::BrokenPipe)
+            });
+            if !is_unread {
+                eprintln!("Error: {error}");
+            }
+            // As with `diff`, 1 is for having found something.
+            ExitCode::from(if is_comparing { 2 } else { 1 })
+        }
     }
+}
+
+fn run(args: Args) -> Result<ExitCode> {
+    match args.task {
+        Some(Task::Scan {
+            folder,
+            to,
+            list_unreadable,
+        }) => scan_to_file(&folder, &to, list_unreadable).map(|()| ExitCode::SUCCESS),
+        Some(Task::Compare {
+            before,
+            after,
+            before_folder,
+            after_folder,
+            files,
+            to,
+        }) => compare(&Request {
+            before,
+            after,
+            before_folder,
+            after_folder,
+            every_file: files,
+            to,
+        }),
+        None => open_window(&args).map(|()| ExitCode::SUCCESS),
+    }
+}
+
+fn open_window(args: &Args) -> Result<()> {
     let config = match &args.config {
         Some(path) => Config::load(path)?,
         None => Config::default(),
@@ -104,6 +170,15 @@ fn main() -> Result<()> {
         }),
     )
     .map_err(|error| anyhow!("{error}"))
+}
+
+fn compare(request: &Request) -> Result<ExitCode> {
+    let home = env::home_dir().context("can't find your home folder")?;
+    let _ = start_log(&home);
+    let mut out = BufWriter::new(io::stdout().lock());
+    let is_all_there = compare_mode::run(request, &mut out)?;
+    out.flush()?;
+    Ok(ExitCode::from(u8::from(!is_all_there)))
 }
 
 fn scan_to_file(folder: &Path, to: &Path, list_unreadable: bool) -> Result<()> {
