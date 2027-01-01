@@ -18,7 +18,9 @@ use crate::changes::Changes;
 use crate::disk::{Disk, Space};
 use crate::layout::Rest;
 use crate::list::List;
+use crate::parts::Parts;
 use crate::path_bar;
+use crate::problem::{self, Problem};
 use crate::rest;
 use crate::search::Search;
 use crate::settings::Settings;
@@ -40,6 +42,10 @@ pub enum Wish {
     HelpFinding,
     ScanHistory,
     Refresh,
+    /// What went wrong has been read.
+    CloseProblem,
+    /// Only this folder.
+    RefreshFolder(PathBuf),
     /// Stops the scan or refresh.
     Stop,
     Settings,
@@ -66,6 +72,8 @@ pub struct News {
     /// The drive or folder that was scanned, and when.
     pub name: String,
     pub scanned: String,
+    /// The folders in it scanned again since.
+    pub parts: Parts,
     /// How many seconds the last scan of it took.
     pub last_took: Option<f64>,
     /// Whether it is being scanned or opened now.
@@ -74,7 +82,8 @@ pub struct News {
     pub banner: Option<Banner>,
     /// What was last done, at the bottom.
     pub notice: Option<String>,
-    pub problem: Option<String>,
+    /// What went wrong, across the top.
+    pub problem: Option<Problem>,
 }
 
 pub struct Window {
@@ -232,7 +241,18 @@ impl Window {
             }
         }
         wish = wish.or(path.inner.wish);
-        match news.banner.as_ref().and_then(|banner| banner.draw(ui)) {
+        if let Some(problem) = &news.problem {
+            match problem.draw(ui, !news.is_working) {
+                Some(problem::Clicked::Close) => wish = Some(Wish::CloseProblem),
+                Some(problem::Clicked::Scan(folder)) => wish = Some(Wish::RefreshFolder(folder)),
+                None => {}
+            }
+        }
+        // The problem takes its place, so that the map moves as little as it can.
+        let is_hidden =
+            |banner: &&Banner| news.problem.is_some() && matches!(banner, Banner::Old(_));
+        let banner = news.banner.as_ref().filter(|banner| !is_hidden(banner));
+        match banner.and_then(|banner| banner.draw(ui)) {
             Some(Clicked::Refresh) => wish = Some(Wish::Refresh),
             Some(Clicked::Stop) => wish = Some(Wish::Stop),
             None => {}
@@ -260,6 +280,7 @@ impl Window {
                     settings,
                     now: news.now,
                     disk: news.disk,
+                    is_working: news.is_working,
                 };
                 self.map(ui, tree, &look)
             });

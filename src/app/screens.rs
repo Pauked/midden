@@ -71,7 +71,7 @@ impl App {
             Wish::OpenWith(path, app) => Some(Action::OpenFile(path, Some(app))),
             Wish::OpenWithOther(path) => Some(Action::OpenFileWithOther(path)),
             Wish::QuickLook(path) => Some(Action::QuickLook(path)),
-            Wish::Refresh | Wish::Find => None,
+            Wish::Refresh | Wish::RefreshFolder(_) | Wish::CloseProblem | Wish::Find => None,
         }
     }
 

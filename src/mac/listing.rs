@@ -65,6 +65,12 @@ pub fn volume(folder: &Path) -> io::Result<u64> {
     }
 }
 
+/// Whether what is in a folder is only in the cloud. Doesn't open it.
+pub fn is_in_cloud(folder: &Path) -> bool {
+    let metadata = fs::symlink_metadata(folder);
+    metadata.is_ok_and(|metadata| metadata.st_flags() & SF_DATALESS != 0)
+}
+
 /// What is in a folder on `volume`. A very full folder is given to `hand_over`
 /// in parts as it is looked up, and the rest returned.
 ///

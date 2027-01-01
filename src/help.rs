@@ -73,6 +73,12 @@ const MAP: &[Part] = &[
         "Scan Again, beside the date of the scan, reads the whole drive or folder again. Rest on it to see how long that took last time. The map stays until the new one is ready.",
     ),
     Part::Text(
+        "To scan only one folder again, click it with two fingers and pick Scan This Folder Again. The date of the whole scan stays, with the folder's beside it. One that has gone is taken off the map.",
+    ),
+    Part::Text(
+        "A red strip across the top says what went wrong. If something isn't on the disk any more, it has a button to scan the folder it was in.",
+    ),
+    Part::Text(
         "After a refresh, Changes above the list shows what is new, gone, bigger or smaller since the scan before. A folder with many small changes is listed as one: open it to see them. Anything only moved or renamed is left out.",
     ),
     Part::Text(

@@ -86,7 +86,8 @@ fn reveals_what_is_selected_or_else_the_folder_on_show() -> TestResult {
 fn says_so_if_it_has_gone_since_the_scan() {
     let mut harness = window(Path::new("/nowhere"));
     press(&mut harness, REVEAL, Key::R);
-    let problem = "/nowhere isn't there any more";
+    let problem =
+        "nowhere isn't there: it may be a drive that isn't connected. The map is from when it was";
     assert!(harness.query_by_label(problem).is_some());
     // Until you move on.
     press(&mut harness, Modifiers::NONE, Key::ArrowDown);

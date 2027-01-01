@@ -77,13 +77,17 @@ impl App {
     /// Has the Mac do something with a file or folder.
     fn hand_over(&mut self, path: &Path, act: impl Fn(&Mac) -> io::Result<()>) {
         // A saved scan can be out of date.
-        let shown = if self.mac.disk.is_folder(path).is_some() {
-            act(&self.mac).map_err(|error| format!("can't show {}: {error}", path.display()))
-        } else {
-            Err(format!("{} isn't there any more", path.display()))
+        let is_there = self.mac.disk.is_folder(path).is_some();
+        let shown = is_there.then(|| act(&self.mac));
+        let Some(session) = &mut self.session else {
+            return;
         };
-        if let (Err(problem), Some(session)) = (shown, &mut self.session) {
-            session.show_problem(problem);
+        match shown {
+            None => session.show_missing(path),
+            Some(Ok(())) => session.clear_problem(),
+            Some(Err(error)) => {
+                session.show_problem(format!("can't show {}: {error}", path.display()));
+            }
         }
     }
 

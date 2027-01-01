@@ -14,6 +14,8 @@ short version of this page.
 | Pick **Biggest Files** above the list | See the 100 largest files in the folder on show, at any depth. Double-click one to go to its folder |
 | Pick **Changes** above the list, after a refresh | See what is new, gone, bigger or smaller since the scan before, at any depth. A folder with many small changes is listed as one: open it to see them. Anything only moved or renamed is left out |
 | Click **Scan Again**, beside the date of the scan, or the yellow bar that is there when the map is from a saved scan | Scan the whole drive or folder again, whichever part of it is on show. Rest on the button to see how long the last scan took |
+| Click with two fingers on a folder, then **Scan This Folder Again** | Scan only that folder and put it in the map. The date of the whole scan stays, with the folder's newer one beside it. A folder that has gone is taken off the map |
+| Click **Scan … Again** in the red strip across the top | Put the map right when something on it isn't on the disk any more. It scans the nearest folder that is still there. **Dismiss** puts the strip away |
 | Click **Stop** in the blue bar | Stop scanning. After a refresh the old map stays |
 | Click **scanned** and its date, at the top right of the map, or **Scan History** on the start screen or in the View menu | See every scan so far: when, how long it took, how many files a second, its size, and the change since the one before. Pick one drive or folder for a chart of its size |
 | Click **Find** and type part of a name, or endings like `.mkv .mp4` | See what matches in the folder on show, and how much space it takes up. Every word must be in the name, and any one of the endings will do. A folder that matches counts in full |
@@ -22,7 +24,7 @@ short version of this page.
 | Tick **Only These** beside it | Show nothing on the map but what was found |
 | Click **Name** or **Size** above the list | Sort by it. Click again to turn the order round |
 | Click a folder in the path above the map | Go there. If it is the one on show, let go of what is selected |
-| Click with two fingers, on an item or a part of the path across the top | Open a file, in its usual app or another, take a Quick Look, reveal it in the Finder, copy its path or move it to the Trash |
+| Click with two fingers, on an item or a part of the path across the top | Open a file, in its usual app or another, take a Quick Look, reveal it in the Finder, copy its path, scan a folder again or move it to the Trash |
 | Swipe right or left with two fingers | Go back or forward |
 
 ## From the keyboard
@@ -111,7 +113,7 @@ preferences.
 
 The latest scan of each of the last ten folders is kept in
 `~/Library/Caches/midden`, to show again without waiting, with what had changed
-since the one before. These files hold the
+since the one before and which folders were scanned again by themselves. These files hold the
 names of your files, so only you can read them. They can be deleted at any time.
 To scan a folder again [from Terminal](#from-terminal) without opening its saved
 scan:

@@ -35,6 +35,7 @@ pub(super) struct Look<'a> {
     pub(super) settings: &'a Settings,
     pub(super) now: SystemTime,
     pub(super) disk: &'static dyn Disk,
+    pub(super) is_working: bool,
 }
 
 impl Window {
@@ -96,7 +97,10 @@ impl Window {
         if response.double_clicked() && matches!(click, Some(Click::Plain)) {
             self.view.zoom_in(tree);
         }
-        item_menu::show(&response, tree, &self.targets(tree), look.disk)
+        {
+            let can_scan = !look.is_working;
+            item_menu::show(&response, tree, &self.targets(tree), look.disk, can_scan)
+        }
     }
 
     fn lay_out(&mut self, tree: &Tree, area: Rect, style: Style, rests: &[Rest], time: f64) {

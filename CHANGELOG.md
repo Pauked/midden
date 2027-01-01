@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.31
+
+### Added
+
+- **Scan This Folder Again**, in the menu of any folder on the map, in the list or in the path across the top, scans only that folder and puts it in the map of the whole drive. On a big drive where one folder has changed, that saves scanning all of it
+- The date of the whole scan stays, with the folder's newer one beside it until everything is scanned again. Changes lists what is different in that folder, and says it is about that one only. Scan History has only whole scans, as before
+- If the folder has gone, it is taken off the map and the sizes above it are put right. Not if the drive isn't connected, or the folder it was in can't be read
+- It leaves the map alone and says why if the folder can't be read, is only in the cloud, has another drive in its place, or is in an old Time Machine backup, where folders are shared between dates
+- When something on the map isn't on the disk any more, midden says where it was and when that was scanned, and has a button to scan the nearest folder that is still there
+
+### Changed
+
+- What goes wrong is in a red strip across the top, until it is dismissed or something else is done. It was in small letters at the bottom, after a long path, and easy to miss
+
 ## 0.0.30
 
 ### Added

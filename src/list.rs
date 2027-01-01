@@ -211,6 +211,7 @@ impl List {
                         bar: colour::of(tree, item, depth, settings.colour_by),
                         share,
                         disk: news.disk,
+                        can_scan: !news.is_working,
                         is_marked: all_marked.contains(&item),
                         several: selection.contains(item).then_some(&*several),
                         place: (of.listed != Listed::Folder).then(|| place(tree, folder, item)),
@@ -261,6 +262,7 @@ impl List {
                         is_marked,
                         place: Some(row.about.clone()),
                         disk: news.disk,
+                        can_scan: !news.is_working,
                         details: settings.shows_details.then_some(news.now),
                     };
                     draw_change(ui, tree, row, &look, &mut pointer);
@@ -345,6 +347,7 @@ struct Look<'a> {
     /// The folder it is in, on a second line.
     place: Option<String>,
     disk: &'static dyn Disk,
+    can_scan: bool,
     /// The date to go by, if there is more to say about it.
     details: Option<SystemTime>,
 }
@@ -412,7 +415,7 @@ fn respond(
     }
     let nodes = look.several.filter(|several| !several.is_empty());
     let nodes = nodes.unwrap_or(std::slice::from_ref(&item));
-    if let Some(wish) = item_menu::show(response, tree, nodes, look.disk) {
+    if let Some(wish) = item_menu::show(response, tree, nodes, look.disk, look.can_scan) {
         pointer.wish = Some(wish);
     }
 }

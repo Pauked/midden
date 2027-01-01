@@ -33,7 +33,7 @@ type Window = Harness<'static, App>;
 /// What to do before a picture, starting from the start screen.
 type Prepare = fn(&mut Window);
 
-const SHOTS: [(&str, Prepare); 14] = [
+const SHOTS: [(&str, Prepare); 15] = [
     ("start", |_| {}),
     ("about", |window| {
         open_afresh(window);
@@ -98,6 +98,22 @@ const SHOTS: [(&str, Prepare); 14] = [
         }
         open_afresh(window);
         press(window, Modifiers::NONE, Key::ArrowDown);
+    }),
+    ("folder-again", |window| {
+        open_afresh(window);
+        for again in [false, true] {
+            window
+                .get_by_label_contains("Applications, ")
+                .click_secondary();
+            window.run_steps(3);
+            if !again {
+                window
+                    .get_by_label("Scan This Folder Again")
+                    .click_accesskit();
+                window.run_steps(3);
+                wait(window);
+            }
+        }
     }),
     ("go-to-folder", |window| {
         open_afresh(window);

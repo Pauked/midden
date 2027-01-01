@@ -8,10 +8,12 @@ use std::time::{Duration, Instant, SystemTime};
 
 use tracing::{debug, info, warn};
 
+use super::folder::FolderScan;
 use super::{Session, last_took};
 use crate::cache::{Cache, Saved};
 use crate::changes::Changes;
 use crate::disk::Disk;
+use crate::parts::Parts;
 use crate::progress::Progress;
 use crate::records::{Record, Records};
 use crate::scan::ScanError;
@@ -25,7 +27,7 @@ const MOST_UNREADABLE_LOGGED: usize = 50;
 pub type Worker = JoinHandle<Result<Vec<PathBuf>, ScanError>>;
 
 /// Ends with nothing if the saved scan was no good.
-type Loader = JoinHandle<Option<(Saved, Option<Changes>)>>;
+type Loader = JoinHandle<Option<(Saved, Option<Changes>, Parts)>>;
 
 /// What is going on in the background.
 pub(super) enum Work {
@@ -35,6 +37,8 @@ pub(super) enum Work {
     Load(Loader),
     /// Making a new tree to take the place of the one on show.
     Refresh(Progress, Arc<SharedTree>, Worker),
+    /// Making one in which only one folder is new.
+    Folder(FolderScan),
 }
 
 impl Work {
@@ -42,6 +46,16 @@ impl Work {
         match self {
             Self::Scan(_, worker) | Self::Refresh(_, _, worker) => worker.is_finished(),
             Self::Load(loader) => loader.is_finished(),
+            Self::Folder(scan) => scan.is_finished(),
+        }
+    }
+
+    /// What is being added to for later, while the old map is on show.
+    pub(super) fn unseen(&self) -> Option<&SharedTree> {
+        match self {
+            Self::Refresh(_, tree, _) => Some(tree),
+            Self::Folder(scan) => Some(&scan.found),
+            Self::Scan(..) | Self::Load(_) => None,
         }
     }
 }
@@ -69,7 +83,8 @@ impl Session {
                 self.save();
             }
             Some(Work::Load(loader)) => match loader.join().ok().flatten() {
-                Some((saved, changes)) => {
+                Some((saved, changes, parts)) => {
+                    self.parts = parts;
                     self.replace_tree(Arc::new(SharedTree::new(saved.tree)), saved.unreadable);
                     self.scanned_at = Some(saved.time);
                     self.space = saved.space;
@@ -91,11 +106,12 @@ impl Session {
                 }
                 Err(problem) => self.show_problem(problem),
             },
+            Some(Work::Folder(scan)) => self.finish_folder(scan),
         }
         Ok(())
     }
 
-    fn replace_tree(&mut self, tree: Arc<SharedTree>, unreadable: usize) {
+    pub(super) fn replace_tree(&mut self, tree: Arc<SharedTree>, unreadable: usize) {
         self.window = self
             .window
             .moved_to(&self.tree.read(), &tree.read(), unreadable);
@@ -109,11 +125,12 @@ impl Session {
         self.last_took = last_took(&self.kept.records, &self.root);
         self.space = self.disk.space(&self.root);
         self.trashed = 0;
+        self.parts = Parts::default();
         self.keep(time);
     }
 
     /// Works out what has changed since the scan before, and saves that too.
-    fn compare(&mut self, old: Arc<SharedTree>, since: Option<SystemTime>) {
+    pub(super) fn compare(&mut self, old: Arc<SharedTree>, since: Option<SystemTime>) {
         let (Some(since), Some(time)) = (since, self.scanned_at) else {
             return;
         };
@@ -139,9 +156,12 @@ impl Session {
         }
         let (cache, tree) = (self.kept.scans.clone(), Arc::clone(&self.tree));
         let (unreadable, space) = (self.window.unreadable(), self.space);
+        let (root, parts) = (self.root.clone(), self.parts.clone());
         self.saving = Some(thread::spawn(move || {
             let start = Instant::now();
-            let saved = cache.save(&tree, unreadable, space, time);
+            let saved = cache
+                .save(&tree, unreadable, space, time)
+                .and_then(|()| cache.save_parts(&root, &parts, time));
             debug!(is_saved = saved.is_ok(), took = ?start.elapsed(), "saved the scan");
             saved
         }));
@@ -164,7 +184,7 @@ pub(super) fn start_loading(root: PathBuf, cache: Cache) -> Loader {
             ),
             None => warn!(root = %root.display(), ?took, "the saved scan is no good"),
         }
-        saved.map(|saved| (saved, cache.load_changes(&root)))
+        saved.map(|saved| (saved, cache.load_changes(&root), cache.load_parts(&root)))
     })
 }
 
@@ -265,6 +285,6 @@ fn result(worker: Worker) -> Result<usize, String> {
     }
 }
 
-fn stopped() -> std::io::Error {
+pub(super) fn stopped() -> std::io::Error {
     std::io::Error::other("the work stopped unexpectedly")
 }

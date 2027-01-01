@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use eframe::egui::{Id, Response, Ui};
+use eframe::egui::{Button, Id, Response, Ui};
 
 use crate::disk::Disk;
 use crate::system::apps;
@@ -11,11 +11,13 @@ use crate::tree::{NodeId, Tree};
 use crate::window::Wish;
 use crate::words;
 
+/// `can_scan` is whether nothing is being scanned yet.
 pub fn show(
     response: &Response,
     tree: &Tree,
     nodes: &[NodeId],
     disk: &'static dyn Disk,
+    can_scan: bool,
 ) -> Option<Wish> {
     let mut wish = None;
     response.context_menu(|ui| {
@@ -42,6 +44,16 @@ pub fn show(
         if ui.button("Copy Path").clicked() {
             ui.ctx().copy_text(path.display().to_string());
             ui.close();
+        }
+        if tree.is_folder(node) {
+            ui.separator();
+            let (label, again) = match tree.parent(node) {
+                Some(_) => ("Scan This Folder Again", Wish::RefreshFolder(path.clone())),
+                None => ("Scan Again", Wish::Refresh),
+            };
+            if ui.add_enabled(can_scan, Button::new(label)).clicked() {
+                wish = Some(again);
+            }
         }
         ui.separator();
         if ui.button(words::localised("Move to Trash…")).clicked() {

@@ -236,8 +236,16 @@ impl Collector<'_> {
                     id,
                     modified,
                 } => {
-                    let file = if links <= 1 || self.linked.insert(id) {
-                        tree.add_file(job.folder, entry.name, size)
+                    let has_several = links > 1;
+                    if has_several {
+                        tree.note_name(id, links, job.folder, &entry.name);
+                    }
+                    let file = if !has_several || self.linked.insert(id) {
+                        let file = tree.add_file(job.folder, entry.name, size);
+                        if has_several {
+                            tree.note_counted(id, file);
+                        }
+                        file
                     } else if tree.has_details() {
                         tree.add_other_name(job.folder, entry.name)
                     } else {

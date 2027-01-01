@@ -13,10 +13,6 @@ impl Window {
     pub(super) fn status(&self, ui: &mut Ui, tree: &Tree, news: &News) {
         let files = format!("{} files", size::count(tree.files()));
         ui.horizontal(|ui| {
-            if let Some(problem) = &news.problem {
-                ui.colored_label(ui.visuals().error_fg_color, problem);
-                ui.separator();
-            }
             if let Some(notice) = &news.notice {
                 ui.label(notice);
                 ui.separator();

@@ -92,12 +92,28 @@ fn about(kind: Kind, folder: &Path) -> String {
 /// Says what it all comes to.
 pub fn heading(ui: &mut Ui, tree: &Tree, folder: NodeId, changes: &Changes, news: &News) {
     let since = date::format(changes.since(), news.now);
+    // They are of the last scan, which may have been of one folder only.
+    let scanned = news.parts.last().map(|part| part.path.as_path());
+    let on_show = tree.path(folder);
+    let only = scanned.filter(|scanned| !on_show.starts_with(scanned));
+    let name = |path: &Path| {
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        name.to_string_lossy().into_owned()
+    };
+    if let Some(only) = only.filter(|only| !only.starts_with(&on_show)) {
+        ui.label(format!(
+            "Only {} has been scanned since {since}",
+            name(only)
+        ));
+        return;
+    }
     let text = match changes.total(&below(tree, folder)) {
         Total::IsNew => format!("This folder is new since {since}"),
         Total::Unchanged => format!("Nothing here has changed since {since}"),
         Total::Changed(grown) => format!("{} since {since}", size::change(grown)),
     };
-    ui.label(text);
+    let only = only.map_or_else(String::new, |only| format!(", in {} only", name(only)));
+    ui.label(format!("{text}{only}"));
 }
 
 /// Where a folder is, from the one that was scanned.

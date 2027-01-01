@@ -1,5 +1,7 @@
 //! One folder's scan, wherever it comes from: the disk, or saved from last time.
 
+mod folder;
+mod missing;
 mod trashing;
 mod work;
 
@@ -19,6 +21,8 @@ use crate::changes::Changes;
 use crate::date;
 use crate::disk::{Disk, Space};
 use crate::keys::Command;
+use crate::parts::Parts;
+use crate::problem::Problem;
 use crate::progress::Progress;
 use crate::records::{self, Records};
 use crate::settings::Settings;
@@ -51,10 +55,12 @@ pub struct Session {
     comparing: Option<JoinHandle<Changes>>,
     /// When the scan on show was made, once it is finished.
     scanned_at: Option<SystemTime>,
+    /// The folders scanned again since then.
+    parts: Parts,
     /// How many seconds the last scan of this folder took.
     last_took: Option<f64>,
     is_saved_one: bool,
-    problem: Option<String>,
+    problem: Option<Problem>,
     /// What was last done, until something else is.
     notice: Option<String>,
     /// Whether something should go to the Trash.
@@ -67,7 +73,7 @@ pub struct Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.tree.stop();
-        if let Some(Work::Refresh(_, tree, _)) = &self.work {
+        if let Some(tree) = self.work.as_ref().and_then(Work::unseen) {
             tree.stop();
         }
     }
@@ -134,6 +140,7 @@ impl Session {
             saving: None,
             comparing: None,
             scanned_at: None,
+            parts: Parts::default(),
             is_saved_one: false,
             problem: None,
             notice: None,
@@ -184,13 +191,13 @@ impl Session {
     /// Whether there is a scan or refresh to stop.
     #[must_use]
     pub fn can_stop(&self) -> bool {
-        matches!(self.work, Some(Work::Scan(..) | Work::Refresh(..)))
+        matches!(&self.work, Some(work) if !matches!(work, Work::Load(_)))
     }
 
     /// Stops a refresh, and leaves the map as it was. `false` for a first scan,
     /// as there is nothing to go back to.
     pub fn stop_refresh(&mut self) -> bool {
-        let Some(Work::Refresh(_, tree, _)) = &self.work else {
+        let Some(tree) = self.work.as_ref().and_then(Work::unseen) else {
             return false;
         };
         tree.stop();
@@ -278,9 +285,15 @@ impl Session {
         (!tree.is_folder(selected)).then(|| tree.path(selected))
     }
 
+    /// Forgets what last went wrong, as something else has been done.
+    pub fn clear_problem(&mut self) {
+        self.problem = None;
+    }
+
     /// Says what went wrong, until something else is done.
-    pub fn show_problem(&mut self, problem: String) {
-        warn!("{problem}");
+    pub fn show_problem(&mut self, problem: impl Into<Problem>) {
+        let problem = problem.into();
+        warn!("{}", problem.text);
         self.problem = Some(problem);
     }
 
@@ -301,7 +314,11 @@ impl Session {
         let news = self.news();
         let is_scanning = matches!(self.work, Some(Work::Scan(..)));
         self.window.search.update(ui, &self.tree, is_scanning);
+        let folder = self.window.view.folder();
         let wish = self.window.draw(ui, &self.tree.read(), settings, &news);
+        if self.window.view.folder() != folder {
+            self.problem = None;
+        }
         let answer = self
             .question
             .as_ref()
@@ -314,11 +331,13 @@ impl Session {
         if self.is_scanning() || self.is_saving() || self.is_comparing() {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
-        if wish == Some(Wish::Refresh) {
-            self.refresh();
-            return None;
+        match wish {
+            Some(Wish::Refresh) => self.refresh(),
+            Some(Wish::CloseProblem) => self.problem = None,
+            Some(Wish::RefreshFolder(path)) => self.refresh_folder(path),
+            wish => return wish,
         }
-        wish
+        None
     }
 
     fn news(&self) -> News {
@@ -333,6 +352,7 @@ impl Session {
             trashed: self.trashed,
             now: self.disk.now(),
             scanned: scanned.unwrap_or_default(),
+            parts: self.parts.clone(),
             last_took: self.last_took,
             is_working: self.work.is_some(),
             banner: self.banner(),
@@ -349,6 +369,14 @@ impl Session {
             done: progress.share(tree),
             can_stop: true,
         };
+        let refreshing = |doing: &str, progress: &Progress, tree: &SharedTree| {
+            let mut working = describe(doing, progress, &tree.read());
+            if let Some(time) = self.scanned_at {
+                let still = format!(". Still showing the scan from {}", date(time));
+                working.text.push_str(&still);
+            }
+            working
+        };
         let working = match &self.work {
             None => {
                 let saved_at = self.scanned_at.filter(|_| self.is_saved_one);
@@ -360,13 +388,10 @@ impl Session {
                 can_stop: false,
             },
             Some(Work::Scan(progress, _)) => describe("Scanning", progress, &self.tree.read()),
-            Some(Work::Refresh(progress, tree, _)) => {
-                let mut working = describe("Refreshing", progress, &tree.read());
-                if let Some(time) = self.scanned_at {
-                    let still = format!(". Still showing the scan from {}", date(time));
-                    working.text.push_str(&still);
-                }
-                working
+            Some(Work::Refresh(progress, tree, _)) => refreshing("Refreshing", progress, tree),
+            Some(Work::Folder(scan)) => {
+                let doing = format!("Refreshing {}", scan.name());
+                refreshing(&doing, &scan.progress, &scan.found)
             }
         };
         Some(Banner::Working(working))

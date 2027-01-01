@@ -14,6 +14,7 @@ use std::time::SystemTime;
 use crate::changes::Changes;
 use crate::changes_file;
 use crate::disk::Space;
+use crate::parts::Parts;
 use crate::tree::{FolderId, SharedTree, Tree};
 
 /// Change the number when the layout of the file changes.
@@ -21,6 +22,8 @@ pub(crate) const MAGIC: &[u8; 14] = b"midden scan 3\n";
 const EXTENSION: &str = "scan";
 /// What had changed since the scan before, in a file beside it.
 const CHANGES: &str = "changes";
+/// Which folders have been scanned again since, in another.
+const PARTS: &str = "parts";
 /// How many folders to remember. A drive with millions of files takes hundreds
 /// of megabytes.
 const MOST: usize = 10;
@@ -108,14 +111,44 @@ impl Cache {
         changes_file::decode(&fs::read(file).ok()?)
     }
 
+    /// Keeps which folders have been scanned again since the scan of `root`
+    /// finished at `time`.
+    pub fn save_parts(&self, root: &Path, parts: &Parts, time: SystemTime) -> io::Result<()> {
+        let (Some(folder), Some(file)) = (&self.0, self.file(root)) else {
+            return Ok(());
+        };
+        let file = file.with_extension(PARTS);
+        match parts.is_empty() {
+            true => remove(&file),
+            false => write(folder, &file, &parts.encode(), time),
+        }
+    }
+
+    /// The folders scanned again since the last scan of `root`.
+    #[must_use]
+    pub fn load_parts(&self, root: &Path) -> Parts {
+        let load = || {
+            let file = self.file(root)?.with_extension(PARTS);
+            let time = fs::metadata(&file).ok()?.modified().ok()?;
+            // As with the changes, they may be of an older scan.
+            let is_of_this = self.saved_at(root)? == time;
+            is_of_this.then(|| Parts::decode(&fs::read(file).ok()?))?
+        };
+        load().unwrap_or_default()
+    }
+
     /// How many scans are kept, and how many bytes they take up.
     #[must_use]
     pub fn usage(&self) -> (usize, u64) {
         let scans = self.0.as_deref().and_then(|folder| scans(folder).ok());
         let scans = scans.unwrap_or_default();
-        let files = scans
-            .iter()
-            .flat_map(|scan| [scan.clone(), scan.with_extension(CHANGES)]);
+        let files = scans.iter().flat_map(|scan| {
+            [
+                scan.clone(),
+                scan.with_extension(CHANGES),
+                scan.with_extension(PARTS),
+            ]
+        });
         let sizes = files.filter_map(|path| fs::metadata(path).ok());
         (scans.len(), sizes.map(|file| file.len()).sum())
     }
@@ -154,11 +187,18 @@ fn forget_oldest(folder: &Path) -> io::Result<()> {
         .try_for_each(|(_, path)| forget(path))
 }
 
-/// Removes a scan, and the changes that go with it.
+/// Removes a scan, and what goes with it.
 fn forget(scan: &Path) -> io::Result<()> {
-    match fs::remove_file(scan.with_extension(CHANGES)) {
+    remove(&scan.with_extension(CHANGES))?;
+    remove(&scan.with_extension(PARTS))?;
+    fs::remove_file(scan)
+}
+
+/// Removes a file, if there is one.
+fn remove(file: &Path) -> io::Result<()> {
+    match fs::remove_file(file) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => fs::remove_file(scan),
+        _ => Ok(()),
     }
 }
 

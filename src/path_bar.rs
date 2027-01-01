@@ -1,11 +1,15 @@
 //! What was scanned, and the path from there to the folder on show. Each part
 //! is a way back up, and has the same menu as an item on the map.
 
-use eframe::egui::{Align, Button, CursorIcon, Layout, Response, RichText, ScrollArea, Ui};
+use std::path::Path;
 
+use eframe::egui::{Align, Button, CursorIcon, Label, Layout, Response, RichText, ScrollArea, Ui};
+
+use crate::date;
 use crate::icon::Icon;
 use crate::item_menu;
 use crate::keys::Command;
+use crate::parts::Part;
 use crate::records_window::duration;
 use crate::size;
 use crate::toolbar::{self, ROOM_FOR_WORDS};
@@ -32,7 +36,10 @@ pub fn draw(ui: &mut Ui, tree: &Tree, folder: NodeId, news: &News) -> Picked {
             ui.set_height(HEIGHT);
             let has_words = ui.available_width() >= ROOM_FOR_WORDS;
             let is_scanned = !news.scanned.is_empty();
-            let asks_for_history = is_scanned && date(ui, &news.scanned);
+            if is_scanned {
+                newer_parts(ui, &tree.path(folder), news);
+            }
+            let asks_for_history = is_scanned && scan_date(ui, &news.scanned);
             let asks_to_scan = is_scanned && scan_again(ui, news, has_words);
             if let Some(space) = news.space {
                 ui.add_space(8.0);
@@ -59,12 +66,46 @@ pub fn draw(ui: &mut Ui, tree: &Tree, folder: NodeId, news: &News) -> Picked {
 }
 
 /// When the scan was made. `true` when it is clicked, to see the others.
-fn date(ui: &mut Ui, scanned: &str) -> bool {
+fn scan_date(ui: &mut Ui, scanned: &str) -> bool {
     let button = Button::new(RichText::new(scanned).weak()).frame_when_inactive(false);
     ui.add(button)
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text("Show the scan history")
         .clicked()
+}
+
+/// What is on show that is newer than the whole scan, if anything is.
+fn newer_parts(ui: &mut Ui, folder: &Path, news: &News) {
+    let about = |part: &Part| {
+        let name = part.path.file_name().unwrap_or(part.path.as_os_str());
+        let date = date::format(part.time, news.now);
+        format!("{} {date}", name.to_string_lossy())
+    };
+    let parts: Vec<&Part> = match news.parts.holding(folder) {
+        Some(part) => vec![part],
+        None => news.parts.inside(folder).collect(),
+    };
+    let text = match parts[..] {
+        [] => return,
+        [part] => shortened(&about(part)),
+        _ => format!("{} folders since", parts.len()),
+    };
+    let all: Vec<String> = parts.iter().map(|part| about(part)).collect();
+    let hint = format!("Scanned again since:\n{}", all.join("\n"));
+    ui.add(Label::new(RichText::new(text).weak()))
+        .on_hover_text(hint);
+    ui.weak("·");
+}
+
+/// With the middle left out if it is long, so that the date stays.
+fn shortened(text: &str) -> String {
+    const MOST: usize = 44;
+    let letters: Vec<char> = text.chars().collect();
+    if letters.len() <= MOST {
+        return text.to_owned();
+    }
+    let (start, end) = (&letters[..MOST / 3], &letters[letters.len() - MOST / 2..]);
+    format!("{}…{}", String::from_iter(start), String::from_iter(end))
 }
 
 /// The button for a new scan. It says how long that may take, as nothing is
@@ -115,8 +156,23 @@ impl Picked {
         if part.clicked() {
             self.folder = Some(node);
         }
-        if let Some(wish) = item_menu::show(part, tree, &[node], news.disk) {
+        if let Some(wish) = item_menu::show(part, tree, &[node], news.disk, !news.is_working) {
             self.wish = Some(wish);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shortened;
+
+    #[test]
+    fn a_long_name_keeps_its_date() {
+        let short = "films 1 January, 15:00";
+        assert_eq!(shortened(short), short);
+        let long = format!("{} 1 January, 15:00", "é".repeat(200));
+        let text = shortened(&long);
+        assert!(text.starts_with('é') && text.ends_with(" 1 January, 15:00"));
+        assert!(text.chars().count() < 44);
     }
 }

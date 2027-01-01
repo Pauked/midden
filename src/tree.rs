@@ -1,6 +1,7 @@
 //! The folders and files found on a disk, with sizes added up and sorted.
 
 mod details;
+mod graft;
 
 use std::cmp::Ordering;
 use std::ffi::OsStr;
@@ -38,7 +39,7 @@ const FOLDER: u8 = 1;
 const GONE: u8 = 2;
 
 /// Kept small: a scan of a whole drive has millions.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Node {
     size: u64,
     /// When it was last changed, in seconds since 1970; for a folder, the newest
@@ -64,7 +65,7 @@ impl Node {
 
 /// Everything found so far. Files and folders can be added in any order, and
 /// folder sizes are always up to date.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Tree {
     nodes: Vec<Node>,
     /// Every name, one after another, in the order of `nodes`.
@@ -73,6 +74,8 @@ pub struct Tree {
     contents: Vec<Vec<NodeId>>,
     /// How long each file is, in the order of `nodes`, if that is wanted.
     lengths: Option<Vec<u64>>,
+    /// The names of files with several, if they are wanted.
+    links: Option<graft::Links>,
     /// The most items it holds, the root among them.
     most: usize,
 }
@@ -109,6 +112,7 @@ impl Tree {
             names: root_name.as_ref().as_bytes().to_vec(),
             contents: vec![Vec::new()],
             lengths: None,
+            links: None,
             most: most.clamp(1, MOST),
         }
     }
@@ -204,16 +208,24 @@ impl Tree {
         self.contents[inside].retain(|&child| child != id);
         let mut above = Some(parent);
         while let Some(folder) = above {
-            let children = self.children(folder).iter();
-            let newest = children.map(|child| self.nodes[child.index()].modified);
-            let newest = newest.max().unwrap_or(0);
             let node = &mut self.nodes[folder.index()];
             node.size -= size;
             node.files -= files;
-            node.modified = newest;
-            // What is left may be in another order now.
-            self.sort_contents(self.nodes[folder.index()].contents as usize);
             above = self.parent(folder);
+        }
+        self.settle(parent);
+    }
+
+    /// Puts right the dates and the order of a folder and those it is in, once
+    /// something has gone from it.
+    fn settle(&mut self, folder: NodeId) {
+        let mut next = Some(folder);
+        while let Some(folder) = next {
+            let children = self.children(folder).iter();
+            let newest = children.map(|child| self.nodes[child.index()].modified);
+            self.nodes[folder.index()].modified = newest.max().unwrap_or(0);
+            self.sort_contents(self.nodes[folder.index()].contents as usize);
+            next = self.parent(folder);
         }
     }
 

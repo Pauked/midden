@@ -6,6 +6,7 @@ use tracing::info;
 
 use super::Session;
 use crate::date;
+use crate::problem::Problem;
 use crate::size;
 use crate::system;
 use crate::trash::Question;
@@ -22,7 +23,13 @@ impl Session {
     /// Asks before moving things to the Trash, or says why they can't be.
     pub fn ask_to_trash(&mut self, paths: &[PathBuf], home: &Path) {
         self.notice = None;
-        self.problem = self.trash_problem(paths, home);
+        self.problem = self.trash_problem(paths, home).map(|text| {
+            let missing = paths
+                .iter()
+                .find(|path| self.disk.is_folder(path).is_none());
+            let again = missing.and_then(|path| self.nearest_there(path));
+            Problem { text, again }
+        });
         if self.problem.is_none() {
             let tree = self.tree.read();
             let scanned = self
