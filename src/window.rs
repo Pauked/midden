@@ -66,6 +66,10 @@ pub struct News {
     /// The drive or folder that was scanned, and when.
     pub name: String,
     pub scanned: String,
+    /// How many seconds the last scan of it took.
+    pub last_took: Option<f64>,
+    /// Whether it is being scanned or opened now.
+    pub is_working: bool,
     /// Shown across the window.
     pub banner: Option<Banner>,
     /// What was last done, at the bottom.
@@ -221,8 +225,11 @@ impl Window {
         }
         let folder = self.view.folder();
         let path = egui::Panel::top("path").show(ui, |ui| path_bar::draw(ui, tree, folder, news));
-        if let Some(folder) = path.inner.folder {
-            self.view.show(tree, folder);
+        if let Some(picked) = path.inner.folder {
+            match picked == folder {
+                true => self.view.select(None),
+                false => self.view.show(tree, picked),
+            }
         }
         wish = wish.or(path.inner.wish);
         match news.banner.as_ref().and_then(|banner| banner.draw(ui)) {

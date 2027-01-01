@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.30
+
+### Added
+
+- **Scan Again**, beside the date of the scan, does the same as Command-R. Rest the pointer on it to see how long the last scan took. Nothing is asked first, as the map stays until the new scan ends and Stop gives it up
+
+### Changed
+
+- Details above the list start with a box about everything that was scanned, whatever is selected. What you point at or select is under it
+
+### Fixed
+
+- Clicking the name of what was scanned, or of the folder on show, did nothing if you were already there. It now lets go of what is selected
+
 ## 0.0.29
 
 ### Added

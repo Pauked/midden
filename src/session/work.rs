@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use tracing::{debug, info, warn};
 
-use super::Session;
+use super::{Session, last_took};
 use crate::cache::{Cache, Saved};
 use crate::changes::Changes;
 use crate::disk::Disk;
@@ -106,6 +106,7 @@ impl Session {
     fn save(&mut self) {
         let time = self.disk.now();
         self.scanned_at = Some(time);
+        self.last_took = last_took(&self.kept.records, &self.root);
         self.space = self.disk.space(&self.root);
         self.trashed = 0;
         self.keep(time);

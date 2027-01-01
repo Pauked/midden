@@ -16,6 +16,9 @@ use tempfile::{TempDir, tempdir};
 /// Said about any folder.
 const NEWEST: &str = "Newest file changed";
 
+/// Said instead, when there is nothing to add to what was scanned.
+const NOTHING: &str = "Point at something, or select it";
+
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// Showing the details above the list, and not at the pointer.
@@ -51,8 +54,9 @@ fn they_follow_the_pointer_and_go_back_to_the_folder() -> TestResult {
     let folder = tempdir()?;
     let mut harness = window(&folder)?;
     let share = "63.1 GB, 10% of alex";
-    // Until something is pointed at, they are about the folder on show.
+    // Until something is pointed at, only what was scanned has anything to say.
     assert!(harness.query_by_label_contains(NEWEST).is_some());
+    assert!(harness.query_by_label(NOTHING).is_some());
     assert!(harness.query_by_label(share).is_none());
     let before = tabs(&harness);
 
@@ -89,5 +93,43 @@ fn they_are_only_there_if_asked_for() -> TestResult {
     harness.get_by_label("Details above the list").click();
     harness.run_steps(3);
     assert!(harness.query_by_label_contains(NEWEST).is_none());
+    Ok(())
+}
+
+/// The size and number of files of all that was scanned.
+const WHOLE: &str = "586 GB, 6,190 files";
+
+#[test]
+fn what_was_scanned_stays_at_the_top_whatever_is_selected() -> TestResult {
+    let folder = tempdir()?;
+    let mut harness = window(&folder)?;
+    let before = harness.get_by_label(WHOLE).rect();
+    assert!(before.bottom() < tabs(&harness).top());
+
+    harness.key_press(Key::ArrowDown);
+    harness.run_steps(3);
+    let said = harness.get_by_label_contains("% of alex").rect();
+    assert!(said.top() > before.bottom());
+    assert_eq!(harness.get_by_label(WHOLE).rect(), before);
+
+    // In a folder, it is still about everything, and the rest about the folder.
+    harness.key_press(Key::Enter);
+    harness.run_steps(3);
+    assert_eq!(harness.get_by_label(WHOLE).rect(), before);
+    assert_eq!(harness.query_all_by_label_contains(NEWEST).count(), 2);
+    Ok(())
+}
+
+#[test]
+fn clicking_what_was_scanned_lets_go_of_what_is_selected() -> TestResult {
+    let folder = tempdir()?;
+    let mut harness = window(&folder)?;
+    harness.key_press(Key::ArrowDown);
+    harness.run_steps(3);
+    assert!(harness.query_by_label(NOTHING).is_none());
+    let heading = harness.query_all_by_label("alex").next();
+    heading.ok_or("no heading")?.click_accesskit();
+    harness.run_steps(3);
+    assert!(harness.query_by_label(NOTHING).is_some());
     Ok(())
 }

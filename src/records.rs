@@ -65,6 +65,14 @@ pub fn since_last(records: &[Record], index: usize) -> Option<Difference> {
     })
 }
 
+/// How many seconds the last finished scan of `root` took. `records` go from the
+/// oldest to the newest.
+#[must_use]
+pub fn last_took(records: &[Record], root: &Path) -> Option<f64> {
+    let is_same = |record: &&Record| record.root == root && !record.is_stopped;
+    records.iter().rev().find(is_same).map(|last| last.seconds)
+}
+
 /// Where they are kept, from the oldest to the newest. The default keeps
 /// nothing, for tests.
 #[derive(Debug, Clone, Default)]

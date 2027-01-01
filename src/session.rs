@@ -20,7 +20,7 @@ use crate::date;
 use crate::disk::{Disk, Space};
 use crate::keys::Command;
 use crate::progress::Progress;
-use crate::records::Records;
+use crate::records::{self, Records};
 use crate::settings::Settings;
 use crate::system::MacDisk;
 use crate::trash::Question;
@@ -51,6 +51,8 @@ pub struct Session {
     comparing: Option<JoinHandle<Changes>>,
     /// When the scan on show was made, once it is finished.
     scanned_at: Option<SystemTime>,
+    /// How many seconds the last scan of this folder took.
+    last_took: Option<f64>,
     is_saved_one: bool,
     problem: Option<String>,
     /// What was last done, until something else is.
@@ -118,7 +120,9 @@ impl Session {
             let tree = tree.lock();
             (tree.path(tree.root()), Window::new(&tree, is_scanning))
         };
+        let last_took = last_took(&kept.records, &root);
         Self {
+            last_took,
             name: disk.name(&root),
             space: disk.space(&root),
             root,
@@ -329,6 +333,8 @@ impl Session {
             trashed: self.trashed,
             now: self.disk.now(),
             scanned: scanned.unwrap_or_default(),
+            last_took: self.last_took,
+            is_working: self.work.is_some(),
             banner: self.banner(),
             notice: self.notice.clone(),
             problem: self.problem.clone(),
@@ -365,4 +371,10 @@ impl Session {
         };
         Some(Banner::Working(working))
     }
+}
+
+/// Not known if the history was cleared, or can't be read.
+fn last_took(records: &Records, root: &Path) -> Option<f64> {
+    let records = records.load().ok()?;
+    records::last_took(&records, root)
 }

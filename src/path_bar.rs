@@ -3,8 +3,12 @@
 
 use eframe::egui::{Align, Button, CursorIcon, Layout, Response, RichText, ScrollArea, Ui};
 
+use crate::icon::Icon;
 use crate::item_menu;
+use crate::keys::Command;
+use crate::records_window::duration;
 use crate::size;
+use crate::toolbar::{self, ROOM_FOR_WORDS};
 use crate::tree::{NodeId, Tree};
 use crate::window::{News, Wish};
 
@@ -16,7 +20,7 @@ const HEIGHT: f32 = 24.0;
 pub struct Picked {
     /// A part of the path.
     pub folder: Option<NodeId>,
-    /// Something in its menu, or the date of the scan.
+    /// Something in its menu, the date of the scan, or the button beside that.
     pub wish: Option<Wish>,
 }
 
@@ -26,7 +30,10 @@ pub fn draw(ui: &mut Ui, tree: &Tree, folder: NodeId, news: &News) -> Picked {
         Layout::right_to_left(Align::Center),
         |ui| {
             ui.set_height(HEIGHT);
-            let asks_for_history = !news.scanned.is_empty() && date(ui, &news.scanned);
+            let has_words = ui.available_width() >= ROOM_FOR_WORDS;
+            let is_scanned = !news.scanned.is_empty();
+            let asks_for_history = is_scanned && date(ui, &news.scanned);
+            let asks_to_scan = is_scanned && scan_again(ui, news, has_words);
             if let Some(space) = news.space {
                 ui.add_space(8.0);
                 ui.label(format!(
@@ -42,6 +49,9 @@ pub fn draw(ui: &mut Ui, tree: &Tree, folder: NodeId, news: &News) -> Picked {
             if asks_for_history {
                 picked.wish = Some(Wish::ScanHistory);
             }
+            if asks_to_scan {
+                picked.wish = Some(Wish::Refresh);
+            }
             picked
         },
     )
@@ -55,6 +65,22 @@ fn date(ui: &mut Ui, scanned: &str) -> bool {
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text("Show the scan history")
         .clicked()
+}
+
+/// The button for a new scan. It says how long that may take, as nothing is
+/// asked first: the map stays as it is until the scan ends, and it can be stopped.
+fn scan_again(ui: &mut Ui, news: &News, has_words: bool) -> bool {
+    let took = news.last_took.map(duration);
+    let took = took.map_or(String::new(), |took| format!(". The last scan took {took}"));
+    let button = toolbar::Button {
+        icon: Icon::Again,
+        name: "Scan Again",
+        command: Command::Refresh,
+        has_words,
+        is_on: None,
+        hint: Some(format!("Scan all of {} again{took}", news.name)),
+    };
+    ui.add_enabled(!news.is_working, button).clicked()
 }
 
 fn parts(ui: &mut Ui, tree: &Tree, folder: NodeId, news: &News) -> Picked {

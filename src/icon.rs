@@ -19,6 +19,7 @@ pub enum Icon {
     FilledStar,
     Sliders,
     Information,
+    Again,
 }
 
 /// Every icon is drawn on a square this wide.
@@ -92,6 +93,17 @@ impl Icon {
                 pen.circle((8.0, 8.0), 6.0);
                 pen.dot((8.0, 5.2), 0.9);
                 pen.lines(&[(8.0, 7.5), (8.0, 11.2)]);
+            }
+            Self::Again => {
+                // Most of the way round, to the point of an arrow at the right.
+                let round: Vec<_> = (0..=20)
+                    .map(|step| {
+                        let turn = -TAU * (0.14 + 0.78 * step as f32 / 20.0);
+                        (8.0 + 5.6 * turn.cos(), 8.0 + 5.6 * turn.sin())
+                    })
+                    .collect();
+                pen.lines(&round);
+                pen.lines(&[(12.0, 0.9), (12.0, 4.4), (8.5, 4.4)]);
             }
         }
     }

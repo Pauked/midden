@@ -70,10 +70,13 @@ const MAP: &[Part] = &[
         "Colours show how many folders deep something is, how big it is or what kind of file it is. Command-J changes between them, and the key is under the map.",
     ),
     Part::Text(
+        "Scan Again, beside the date of the scan, reads the whole drive or folder again. Rest on it to see how long that took last time. The map stays until the new one is ready.",
+    ),
+    Part::Text(
         "After a refresh, Changes above the list shows what is new, gone, bigger or smaller since the scan before. A folder with many small changes is listed as one: open it to see them. Anything only moved or renamed is left out.",
     ),
     Part::Text(
-        "The size, share and date can stay in sight instead: tick Details above the list in Settings.",
+        "The size, share and date can stay in sight instead: tick Details above the list in Settings. A box about everything that was scanned is over them.",
     ),
 ];
 

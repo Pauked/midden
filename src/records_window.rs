@@ -329,7 +329,7 @@ fn cell(ui: &mut Ui, column: &Column, text: RichText) {
 }
 
 /// `0.2 s`, `25.6 s`, `6 min 5 s`, `1 h 2 min`.
-fn duration(seconds: f64) -> String {
+pub fn duration(seconds: f64) -> String {
     if seconds < 59.95 {
         return format!("{seconds:.1} s");
     }

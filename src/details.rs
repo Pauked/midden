@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::time::SystemTime;
 
-use eframe::egui::{Label, Response, RichText, TextStyle, Ui};
+use eframe::egui::{Frame, Label, Margin, Response, RichText, TextStyle, Ui};
 
 use crate::date;
 use crate::size;
@@ -24,27 +24,60 @@ fn draw(ui: &mut Ui, tree: &Tree, node: NodeId, now: SystemTime) {
     }
 }
 
-/// The most there is to say: the name and what [`lines`] gives for a folder.
+/// The most there is to say about one thing: its name and [`lines`] of a folder.
 const MOST_LINES: f32 = 4.0;
 
-/// Always as tall, whatever there is to say, so that the list stays where it is.
-/// `name` is what to call the folder that was scanned.
+/// All that was scanned, called `name`, and under it `node`. Always as tall,
+/// whatever there is to say, so that the list stays where it is.
 pub fn above_list(ui: &mut Ui, tree: &Tree, node: NodeId, name: &str, now: SystemTime) {
+    let root = tree.root();
+    Frame::new()
+        .fill(ui.visuals().faint_bg_color)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(4.0)
+        .inner_margin(Margin::symmetric(6, 4))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let [size, files] = [tree.size(root), tree.files_in(root)];
+            let total = format!("{}, {} files", size::format(size), size::count(files));
+            heading(ui, name);
+            ui.add(Label::new(total).truncate());
+            // There from the start, so that nothing moves when a scan finds one.
+            let newest = newest(tree, root, now).unwrap_or_default();
+            ui.add(Label::new(newest).truncate());
+        });
+
     let line = ui.text_style_height(&TextStyle::Body) + ui.spacing().item_spacing.y;
-    let height = MOST_LINES * line;
-    let own_name = tree.name(node).to_string_lossy();
-    let name = match tree.parent(node) {
-        Some(_) => &*own_name,
-        None => name,
-    };
-    ui.vertical(|ui| {
-        ui.set_min_height(height);
-        ui.add(Label::new(RichText::new(name).strong()).truncate());
-        for line in lines(tree, node, now) {
-            ui.add(Label::new(line).truncate());
-        }
+    let margin = Margin::symmetric(6, 2);
+    Frame::new().inner_margin(margin).show(ui, |ui| {
+        ui.vertical(|ui| {
+            ui.set_min_height(MOST_LINES * line);
+            if node == root {
+                ui.add(Label::new(RichText::new(NOTHING).weak()).truncate());
+                return;
+            }
+            heading(ui, &tree.name(node).to_string_lossy());
+            for line in lines(tree, node, now) {
+                ui.add(Label::new(line).truncate());
+            }
+        });
     });
     ui.separator();
+}
+
+/// Instead of saying the same about what was scanned twice.
+const NOTHING: &str = "Point at something, or select it";
+
+fn heading(ui: &mut Ui, name: &str) {
+    ui.add(Label::new(RichText::new(name).strong()).truncate());
+}
+
+fn newest(tree: &Tree, folder: NodeId, now: SystemTime) -> Option<String> {
+    let time = tree.modified(folder)?;
+    Some(format!(
+        "Newest file changed {}",
+        date::from_seconds(time, now)
+    ))
 }
 
 fn lines(tree: &Tree, node: NodeId, now: SystemTime) -> Vec<String> {
@@ -60,13 +93,12 @@ fn lines(tree: &Tree, node: NodeId, now: SystemTime) -> Vec<String> {
         }
         None => size,
     });
-    let modified = tree
-        .modified(node)
-        .map(|time| date::from_seconds(time, now));
     if tree.is_folder(node) {
         lines.push(format!("{} files", size::count(tree.files_in(node))));
-        lines.extend(modified.map(|date| format!("Newest file changed {date}")));
+        lines.extend(newest(tree, node, now));
     } else {
+        let modified = tree.modified(node);
+        let modified = modified.map(|time| date::from_seconds(time, now));
         lines.extend(modified.map(|date| format!("Changed {date}")));
     }
     lines

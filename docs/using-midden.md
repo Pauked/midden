@@ -8,12 +8,12 @@ short version of this page.
 | Do | To |
 |---|---|
 | Click a drive or favourite, or drop a folder on the window | Scan it |
-| Point at a block or a row in the list | See its path and size at the bottom. Rest there for its share, files and date, or tick **Details above the list** in Settings to keep those in sight |
+| Point at a block or a row in the list | See its path and size at the bottom. Rest there for its share, files and date, or tick **Details above the list** in Settings to keep those in sight, under a box about everything that was scanned |
 | Click | Select it |
 | Double-click a folder | Show that folder on its own |
 | Pick **Biggest Files** above the list | See the 100 largest files in the folder on show, at any depth. Double-click one to go to its folder |
 | Pick **Changes** above the list, after a refresh | See what is new, gone, bigger or smaller since the scan before, at any depth. A folder with many small changes is listed as one: open it to see them. Anything only moved or renamed is left out |
-| Click the yellow bar across the top | Scan again. It is there when the map is from a saved scan |
+| Click **Scan Again**, beside the date of the scan, or the yellow bar that is there when the map is from a saved scan | Scan the whole drive or folder again, whichever part of it is on show. Rest on the button to see how long the last scan took |
 | Click **Stop** in the blue bar | Stop scanning. After a refresh the old map stays |
 | Click **scanned** and its date, at the top right of the map, or **Scan History** on the start screen or in the View menu | See every scan so far: when, how long it took, how many files a second, its size, and the change since the one before. Pick one drive or folder for a chart of its size |
 | Click **Find** and type part of a name, or endings like `.mkv .mp4` | See what matches in the folder on show, and how much space it takes up. Every word must be in the name, and any one of the endings will do. A folder that matches counts in full |
@@ -21,7 +21,7 @@ short version of this page.
 | Click **Recent** beside it | Search for something again, or clear the list. The last 20 that found anything are kept |
 | Tick **Only These** beside it | Show nothing on the map but what was found |
 | Click **Name** or **Size** above the list | Sort by it. Click again to turn the order round |
-| Click a folder in the path above the map | Go there |
+| Click a folder in the path above the map | Go there. If it is the one on show, let go of what is selected |
 | Click with two fingers, on an item or a part of the path across the top | Open a file, in its usual app or another, take a Quick Look, reveal it in the Finder, copy its path or move it to the Trash |
 | Swipe right or left with two fingers | Go back or forward |
 

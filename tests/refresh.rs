@@ -263,3 +263,22 @@ fn a_refresh_lists_what_has_changed_and_it_is_still_there_next_time() -> TestRes
     assert!(harness.query_by_label_contains(nothing).is_some());
     Ok(())
 }
+
+#[test]
+fn a_button_beside_the_date_scans_everything_again() -> TestResult {
+    let disk = disk()?;
+    let mut harness = open(&disk);
+    press(&mut harness, &[Key::ArrowDown, Key::Enter]);
+    fs::create_dir(disk.root.join("music"))?;
+    fs::write(disk.root.join("music/song"), vec![1; 50_000])?;
+
+    harness.get_by_label("Scan Again").click();
+    harness.step();
+    harness.step();
+    assert!(harness.state().is_busy());
+    wait(&mut harness);
+    // From the top, though a folder in it was on show.
+    press(&mut harness, &[Key::Escape]);
+    assert!(has_row(&harness, "music"));
+    Ok(())
+}

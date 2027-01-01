@@ -33,7 +33,7 @@ type Window = Harness<'static, App>;
 /// What to do before a picture, starting from the start screen.
 type Prepare = fn(&mut Window);
 
-const SHOTS: [(&str, Prepare); 13] = [
+const SHOTS: [(&str, Prepare); 14] = [
     ("start", |_| {}),
     ("about", |window| {
         open_afresh(window);
@@ -87,6 +87,16 @@ const SHOTS: [(&str, Prepare); 13] = [
     ("folder", |window| {
         open_afresh(window);
         open(window, "/Users/alex/Developer");
+        press(window, Modifiers::NONE, Key::ArrowDown);
+    }),
+    ("details", |window| {
+        window.state_mut().ask(Command::Settings);
+        window.run_steps(6);
+        for name in ["Details above the list", "Close"] {
+            window.get_by_label(name).click_accesskit();
+            window.run_steps(3);
+        }
+        open_afresh(window);
         press(window, Modifiers::NONE, Key::ArrowDown);
     }),
     ("go-to-folder", |window| {

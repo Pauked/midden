@@ -476,3 +476,34 @@ fn a_refresh_shows_what_has_changed_since_the_saved_scan() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn the_button_to_scan_again_says_how_long_it_took_and_waits_its_turn() -> TestResult {
+    let folder = tempdir()?;
+    let mut harness = window(&folder)?;
+    harness.state_mut().open(Path::new("/"));
+    wait(&mut harness);
+    let place = harness.get_by_label("Scan Again").rect().center();
+    harness.event(Event::PointerMoved(place));
+    harness.run_steps(60);
+    let hint = "Scan all of Macintosh HD again";
+    assert!(harness.query_by_label_contains(hint).is_some());
+    assert!(
+        harness
+            .query_by_label_contains("The last scan took 2.1 s")
+            .is_some()
+    );
+
+    harness.get_by_label("Scan Again").click();
+    harness.run_steps(3);
+    let button = harness.get_by_label("Scan Again");
+    assert!(button.accesskit_node().is_disabled());
+    wait(&mut harness);
+    assert!(
+        !harness
+            .get_by_label("Scan Again")
+            .accesskit_node()
+            .is_disabled()
+    );
+    Ok(())
+}

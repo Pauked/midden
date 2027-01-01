@@ -17,7 +17,7 @@ const PADDING: f32 = 7.0;
 const GAP: f32 = 5.0;
 const HEIGHT: f32 = 24.0;
 /// How wide the window must be for the buttons to have words as well.
-const ROOM_FOR_WORDS: f32 = 1010.0;
+pub const ROOM_FOR_WORDS: f32 = 1010.0;
 
 pub fn draw(
     ui: &mut Ui,
@@ -35,6 +35,7 @@ pub fn draw(
         command,
         has_words,
         is_on: None,
+        hint: None,
     };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
@@ -123,14 +124,16 @@ pub fn draw(
 /// Why that button does nothing.
 const NO_FREE_SPACE: &str = "Only shown at the top of a whole drive, with everything on the map";
 
-struct Button {
-    icon: Icon,
-    name: &'static str,
+pub struct Button {
+    pub icon: Icon,
+    pub name: &'static str,
     /// The shortcut that does the same.
-    command: Command,
-    has_words: bool,
+    pub command: Command,
+    pub has_words: bool,
     /// For one that stays pressed.
-    is_on: Option<bool>,
+    pub is_on: Option<bool>,
+    /// What to say when the pointer rests on it, if not its name.
+    pub hint: Option<String>,
 }
 
 impl Button {
@@ -180,9 +183,10 @@ impl Widget for Button {
                 look.text_color(),
             );
         }
+        let hint = self.hint.unwrap_or_else(|| self.name.to_owned());
         let hint = match keys::first(self.command) {
-            Some(keys) => format!("{} ({keys})", self.name),
-            None => self.name.to_owned(),
+            Some(keys) => format!("{hint} ({keys})"),
+            None => hint,
         };
         response.on_hover_text(&hint).on_disabled_hover_text(&hint)
     }
