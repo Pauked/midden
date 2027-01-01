@@ -10,7 +10,9 @@ use midden::app::{App, Mac};
 use midden::compare_mode::{self, Request};
 use midden::config::{Config, Environment};
 use midden::demo;
-use midden::system::{Menus, name_of_trash, remember_window_place, start_log, this_mac};
+use midden::system::{
+    Menus, name_of_trash, quick_look, remember_window_place, start_log, this_mac,
+};
 use midden::{scan, scan_mode, words};
 
 /// See what is filling a disk, as one picture.
@@ -216,6 +218,10 @@ impl eframe::App for Midden {
         self.menus.ask(&mut self.app);
         self.app.draw(ui);
         self.menus.update(&self.app);
+    }
+
+    fn on_exit(&mut self) {
+        quick_look::close();
     }
 }
 

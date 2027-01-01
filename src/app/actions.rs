@@ -52,6 +52,10 @@ impl App {
                     self.hand_over(&path, |mac| (mac.open)(&path, Some(&app)));
                 }
             }
+            // macOS would read all that is in a folder, only to show its icon.
+            Action::QuickLook(path)
+                if self.mac.disk.is_folder(&path) == Some(true)
+                    && !self.mac.disk.is_package(&path) => {}
             Action::QuickLook(path) => {
                 self.hand_over(&path, |mac| (mac.quick_look)(&path));
             }

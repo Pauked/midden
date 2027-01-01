@@ -21,6 +21,13 @@ pub fn that_open(file: &Path) -> Vec<PathBuf> {
     in_order(usual, others.iter().filter_map(|app| path(&app)).collect())
 }
 
+/// Whether the Finder shows a folder as one file, as it does an app.
+#[must_use]
+pub fn is_package(folder: &Path) -> bool {
+    let path = folder.to_str().map(NSString::from_str);
+    path.is_some_and(|path| NSWorkspace::sharedWorkspace().isFilePackageAtPath(&path))
+}
+
 fn in_order(usual: Option<PathBuf>, mut others: Vec<PathBuf>) -> Vec<PathBuf> {
     others.retain(|app| Some(app) != usual.as_ref());
     others.sort_by_key(|app| name(app).to_lowercase());
@@ -39,7 +46,7 @@ pub fn name(app: &Path) -> String {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{in_order, that_open};
+    use super::{in_order, is_package, that_open};
 
     #[test]
     fn the_usual_app_comes_first_and_nothing_twice() {
@@ -63,6 +70,17 @@ mod tests {
         let file = folder.path().join("notes.txt");
         std::fs::write(&file, "hello")?;
         assert!(!that_open(&file).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn an_app_is_shown_as_a_file_and_a_folder_is_not() -> Result<(), std::io::Error> {
+        let folder = tempfile::tempdir()?;
+        for (name, expected) in [("Atlas.app", true), ("notes 1.2", false), ("films", false)] {
+            let path = folder.path().join(name);
+            std::fs::create_dir(&path)?;
+            assert_eq!(is_package(&path), expected, "{name}");
+        }
         Ok(())
     }
 }

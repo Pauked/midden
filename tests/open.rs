@@ -87,7 +87,8 @@ fn only_a_file_can_be_opened() -> TestResult {
     harness.run_steps(2);
     assert!(!harness.state().offers(Command::OpenFile), "none selected");
     open_menu(&mut harness, "films, 1.0 MB");
-    assert!(harness.query_by_label("Quick Look").is_some());
+    assert!(harness.query_by_label("Reveal in Finder").is_some());
+    assert!(harness.query_by_label("Quick Look").is_none());
     assert!(harness.query_by_label_contains("Open With").is_none());
     assert!(!harness.state().offers(Command::OpenFile));
     Ok(())
@@ -118,5 +119,56 @@ fn a_file_that_has_gone_is_not_opened() -> TestResult {
             .query_by_label_contains("isn't there any more")
             .is_some()
     );
+    Ok(())
+}
+
+#[test]
+fn a_folder_has_no_preview_unless_it_is_shown_as_a_file() -> TestResult {
+    let folder = tempdir()?;
+    let mut tree = Tree::new(folder.path());
+    for (name, size) in [("Atlas.app", 300), ("notes 1.2", 200), ("films", 100)] {
+        fs::create_dir(folder.path().join(name))?;
+        let inside = tree.add_folder(tree.top(), name);
+        tree.add_file(inside, "contents", size);
+    }
+    let mut app = App::new(Mac {
+        quick_look: |path| fs::write(path.join("looked"), ""),
+        ..Mac::inert("/Users/sam")
+    });
+    app.show(Session::showing(tree));
+    let mut harness = Harness::builder()
+        .with_size(vec2(900.0, 700.0))
+        .with_step_dt(0.02)
+        .build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+    harness.run_steps(3);
+    // Nor has the folder on show, with nothing selected.
+    for name in ["", "Atlas.app", "notes 1.2", "films"] {
+        if !name.is_empty() {
+            harness.key_press(Key::ArrowDown);
+            harness.run_steps(3);
+        }
+        harness.key_press(Key::Space);
+        harness.run_steps(3);
+        let is_app = name == "Atlas.app";
+        assert_eq!(
+            folder.path().join(name).join("looked").exists(),
+            is_app,
+            "{name}"
+        );
+    }
+    assert!(!harness.state().offers(Command::QuickLook));
+    for (name, has_one) in [("Atlas.app", true), ("notes 1.2", false)] {
+        harness
+            .get_by_label_contains(&format!("{name}, "))
+            .click_secondary();
+        harness.run_steps(3);
+        assert_eq!(
+            harness.query_by_label("Quick Look").is_some(),
+            has_one,
+            "{name}"
+        );
+        harness.key_press(Key::Escape);
+        harness.run_steps(3);
+    }
     Ok(())
 }

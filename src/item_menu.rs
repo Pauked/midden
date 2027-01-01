@@ -34,10 +34,13 @@ pub fn show(
                 wish = Some(picked);
             }
         }
-        if ui.button("Quick Look").clicked() {
-            wish = Some(Wish::QuickLook(path.clone()));
+        let can_look = !tree.is_folder(node) || is_package(ui, &path, disk);
+        if can_look {
+            if ui.button("Quick Look").clicked() {
+                wish = Some(Wish::QuickLook(path.clone()));
+            }
+            ui.separator();
         }
-        ui.separator();
         if ui.button("Reveal in Finder").clicked() {
             wish = Some(Wish::Reveal(path.clone()));
         }
@@ -110,17 +113,29 @@ fn open_with(ui: &mut Ui, path: &Path, disk: &'static dyn Disk) -> Option<Wish> 
     menu.inner.flatten()
 }
 
-/// Asked for once for each file, not for every frame its menu is open.
 fn apps_for(ui: &Ui, path: &Path, disk: &'static dyn Disk) -> Arc<Vec<PathBuf>> {
-    type Asked = (PathBuf, Arc<Vec<PathBuf>>);
-    let id = Id::unique("apps");
-    let known: Option<Asked> = ui.data(|data| data.get_temp(id));
+    once(ui, "apps", path, || Arc::new(disk.apps_for(path)))
+}
+
+fn is_package(ui: &Ui, path: &Path, disk: &'static dyn Disk) -> bool {
+    once(ui, "is package", path, || disk.is_package(path))
+}
+
+/// Asks once for each file or folder, not for every frame its menu is open.
+fn once<T: Clone + Send + Sync + 'static>(
+    ui: &Ui,
+    what: &str,
+    path: &Path,
+    ask: impl FnOnce() -> T,
+) -> T {
+    let id = Id::unique(what);
+    let known: Option<(PathBuf, T)> = ui.data(|data| data.get_temp(id));
     match known {
-        Some((asked, apps)) if asked == path => apps,
+        Some((asked, answer)) if asked == path => answer,
         _ => {
-            let apps = Arc::new(disk.apps_for(path));
-            ui.data_mut(|data| data.insert_temp(id, (path.to_owned(), Arc::clone(&apps))));
-            apps
+            let answer = ask();
+            ui.data_mut(|data| data.insert_temp(id, (path.to_owned(), answer.clone())));
+            answer
         }
     }
 }

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.32
+
+### Changed
+
+- Quick Look is only for files, and for folders the Finder shows as one file, such as apps. For any other folder it showed little more than an icon, and macOS could go on reading everything in it
+
+### Fixed
+
+- A Quick Look window closes when midden quits. It was left behind, and for a big folder went on reading the drive
+- midden no longer freezes when a second Quick Look is asked for while the first is stuck on a slow drive
+
 ## 0.0.31
 
 ### Added

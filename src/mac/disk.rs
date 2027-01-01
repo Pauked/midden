@@ -28,6 +28,10 @@ impl Disk for MacDisk {
         Some(fs::symlink_metadata(path).ok()?.is_dir())
     }
 
+    fn is_package(&self, folder: &Path) -> bool {
+        apps::is_package(folder)
+    }
+
     fn has_gone(&self, path: &Path) -> bool {
         let is_missing = |error: io::Error| error.kind() == io::ErrorKind::NotFound;
         fs::symlink_metadata(path).is_err_and(is_missing)

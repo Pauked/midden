@@ -24,7 +24,7 @@ short version of this page.
 | Tick **Only These** beside it | Show nothing on the map but what was found |
 | Click **Name** or **Size** above the list | Sort by it. Click again to turn the order round |
 | Click a folder in the path above the map | Go there. If it is the one on show, let go of what is selected |
-| Click with two fingers, on an item or a part of the path across the top | Open a file, in its usual app or another, take a Quick Look, reveal it in the Finder, copy its path, scan a folder again or move it to the Trash |
+| Click with two fingers, on an item or a part of the path across the top | Open a file, in its usual app or another, take a Quick Look at a file, reveal it in the Finder, copy its path, scan a folder again or move it to the Trash |
 | Swipe right or left with two fingers | Go back or forward |
 
 ## From the keyboard
@@ -43,7 +43,7 @@ short version of this page.
 | `Command-R` | Scan again |
 | `Command-.` | Stop scanning |
 | `Shift-Command-R` | Reveal what is selected in the Finder |
-| `Space` or `Command-Y` | Take a Quick Look at what is selected |
+| `Space` or `Command-Y` | Take a Quick Look at the file that is selected. Not at a folder, unless it is shown as one file, as an app is |
 | `Option-Command-C` | Copy the path of what is selected |
 | `Command-Delete` | Move everything selected to the Trash, after asking once |
 | `Shift-Command-G` | Go to a folder: type a path or part of a name. `Tab` finishes it, the arrows pick, `Return` goes |

@@ -41,6 +41,10 @@ impl App {
                 let session = self.session.as_ref();
                 self.screen == Screen::Map && session.and_then(Session::selected_file).is_some()
             }
+            Command::QuickLook => {
+                let session = self.session.as_ref();
+                self.screen == Screen::Map && session.is_some_and(Session::may_preview)
+            }
             Command::ToggleWholeDisk => {
                 let session = self.session.as_ref();
                 self.screen == Screen::Map && session.is_some_and(Session::shows_a_drive)

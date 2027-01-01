@@ -290,6 +290,15 @@ impl Session {
         self.problem = None;
     }
 
+    /// Whether what is selected could have a preview: a file, or a folder that
+    /// may be shown as one. Only its name is gone by, as menus ask all the time.
+    #[must_use]
+    pub fn may_preview(&self) -> bool {
+        let tree = self.tree.read();
+        let target = self.window.target();
+        !tree.is_folder(target) || Path::new(tree.name(target)).extension().is_some()
+    }
+
     /// Says what went wrong, until something else is done.
     pub fn show_problem(&mut self, problem: impl Into<Problem>) {
         let problem = problem.into();

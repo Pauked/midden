@@ -9,7 +9,7 @@ mod language;
 pub mod listing;
 mod menu;
 mod protected;
-mod quick_look;
+pub mod quick_look;
 pub mod volumes;
 mod window_place;
 

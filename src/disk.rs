@@ -40,6 +40,10 @@ pub trait Disk: Sync {
     fn find(&self, path: &Path) -> Result<PathBuf, String>;
     /// What is there now: `true` for a folder, `false` for a file.
     fn is_folder(&self, path: &Path) -> Option<bool>;
+    /// Whether a folder is shown as one file, as an app is.
+    fn is_package(&self, _folder: &Path) -> bool {
+        false
+    }
     /// Whether something isn't there any more, though the folder it was in is
     /// and can be read. Not being allowed to look doesn't count.
     fn has_gone(&self, path: &Path) -> bool {
